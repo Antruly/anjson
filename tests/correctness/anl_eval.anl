@@ -1,0 +1,39 @@
+(anl 1
+  (module test.anl_eval)
+  (import "../../src/anjson.anl"
+    (only parse_result free_handle validate value_type path_len))
+  (import "fs.anl" (only read_file))
+  (import "io.anl" (only println_i64 println_u32 println_u64))
+  (import "args.anl" (only count get))
+
+  ;; Evaluate each file path given on the command line using the native
+  ;; AnLang module directly (no C ABI). Emits five lines per file:
+  ;;   validate_offset, parse_ok, value_type, root_len, parse_error_offset
+  (fn main
+    (params)
+    (ret u32)
+    (effects io alloc)
+    (let n (call count))
+    (let i (const u64 0))
+    (while (lt i n) (do
+      (let path (call get i))
+      (let s (call read_file path))
+      (let vo (call validate s))
+      (call println_i64 vo)
+      (let doc (call parse_result s))
+      (match doc
+        (ok h) (do
+          (call println_u64 (const u64 1))
+          (call println_u32 (call value_type h))
+          (call println_i64 (call path_len h ""))
+          (call println_i64 (const i64 0))
+          (call free_handle h)
+          (const unit))
+        (err eo) (do
+          (call println_u64 (const u64 0))
+          (call println_u32 (const u32 0))
+          (call println_i64 (const i64 -1))
+          (call println_i64 eo)
+          (const unit)))
+      (set i (add i (const u64 1)))))
+    (return (const u32 0))))

@@ -13,7 +13,9 @@ BENCH_ANL := tests/bench/json/bench.anl \
              tests/bench/json/bench_query_inproc.anl \
              tests/bench/json/bench_valid_inproc.anl
 
-.PHONY: all check build test parity smoke bench bench-cabi lib capi-test yyjson-compat yyjson-compat-test bench-yyjson-compat clean
+.PHONY: all check build test parity smoke bench bench-cabi bench-corpora \
+        json-testsuite-test fuzz-json lib capi-test yyjson-compat \
+        yyjson-compat-test bench-yyjson-compat clean
 
 all: build
 
@@ -78,6 +80,14 @@ bench-cabi: lib prepare
 
 bench-yyjson-compat: yyjson-compat prepare
 	python3 tests/bench/bench_yyjson_compat.py
+bench-corpora: lib prepare
+	python3 tests/bench/bench_corpora.py
+
+json-testsuite-test: lib prepare
+	python3 tests/json_testsuite_smoke.py
+
+fuzz-json: lib prepare
+	python3 tests/fuzz_json_capi.py
 
 clean:
 	rm -rf $(BUILD)
