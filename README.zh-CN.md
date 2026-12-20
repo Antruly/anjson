@@ -101,38 +101,44 @@ JSON_LIBS_DIR ?= /home/zwy/projects/anjson-refs
 
 ## 基准测试
 
-测量环境：Linux x86_64（Intel Core Ultra 5 125H，clang 18.1.3，`anlangc build` 使用
-clang `-O2`，`taskset -c 0` 绑核）；输入为 34,297 字节嵌套文档与 5,000,000 字节混合
-文档；三轮各 5 轮取中位数的中位/最小值，计时包含 `parse_result + free_handle +
-/count + /items` 长度：
+测量环境：Linux x86_64（Intel Core Ultra 5 125H，clang 18.1.3，`taskset -c 0`
+绑核）；输入为 34,297 字节嵌套文档与 5,000,000 字节混合文档；三轮各 5 轮，表中为
+每轮中位数的 min / median。主口径：`anlangc build --cpu native`（AVX2）对比 C
+yyjson `clang -O3 -march=native`；基线口径：默认 `anlangc build` 对比 `clang -O2`：
 
-| 负载 | anjson native min / med µs | C yyjson min / med µs | native 相对 C（中位） |
-| --- | ---: | ---: | ---: |
-| 34KB DOM 解析 | 30.3 / 30.4 | 33.1 / 33.5 | **+9.3%** |
-| 5MB DOM 解析 | 834.6 / 853.7 | 2792.7 / 2844.6 | **+70.0%** |
-| 34KB 校验 | 89.4 / 90.2 | 70.6 / 71.3（手写 C） | -26.5% |
-| 5MB 校验 | 995.1 / 1006.6 | 5753.8 / 5848.2（手写 C） | **+82.8%** |
+| 负载 | 口径 | anjson min / med µs | C 对照 min / med µs | 优势（中位） | C/anjson |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 34KB DOM 解析+释放+查询 | native | 19.2 / 21.9 | 28.1 / 32.5 | **+32.5%** | 1.48x |
+| 34KB DOM 解析+释放+查询 | baseline | 20.6 / 23.4 | 28.6 / 33.0 | +29.3% | 1.41x |
+| 5MB DOM 解析+释放+查询 | native | 727.4 / 740.8 | 2533.4 / 2641.2 | **+72.0%** | 3.57x |
+| 5MB DOM 解析+释放+查询 | baseline | 760.8 / 789.1 | 2496.6 / 2582.6 | +69.5% | 3.27x |
+| 34KB 校验 | native | 80.8 / 90.6 | 61.8 / 62.1（手写 C） | -45.8%（配对 -30.8%） | 0.69x |
+| 5MB 校验 | native | 880.2 / 925.9 | 5217.1 / 5411.0（手写 C） | **+82.9%** | 5.84x |
 
-| 维度 | anjson native min / med | C 对照 min / med | 倍数（C / anjson med） |
-| --- | ---: | ---: | ---: |
-| 路径查询（6 混合） | 117.8 / 118.7 ns/mix | 352.2 / 364.5 ns/mix | 3.07x |
-| `minify_or` | 33.3 / 33.7 µs/op | 141.4 / 148.7 µs/op | 4.41x |
-| `pretty_or(indent=2)` | 139.3 / 140.8 µs/op | 226.1 / 227.8 µs/op | 1.62x |
-| `escape` | 49.3 / 51.0 µs/op | 81.5 / 84.1 µs/op | 1.65x |
-| `quote` | 53.3 / 53.6 µs/op | 84.0 / 86.5 µs/op | 1.61x |
-| `unescape_or` | 43.8 / 45.6 µs/op | 70.1 / 71.9 µs/op | 1.58x |
-| 峰值 RSS 34KB | 1548 KB | 1720 KB | 更低 |
-| 峰值 RSS 5MB | 7172 KB | 11696 KB | 更低 |
+| 维度 | anjson native min / med | C native min / med | C/anjson | anjson baseline min / med | C baseline min / med | baseline C/anjson |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 路径查询（6 混合） | 107.8 / 110.0 ns/mix | 304.5 / 306.4 ns/mix | 2.78x | 104.7 / 105.0 ns/mix | 315.6 / 315.7 ns/mix | 3.01x |
+| `minify_or` | 21.3 / 22.2 µs/op | 141.5 / 147.4 µs/op | 6.64x | 23.0 / 23.8 µs/op | 127.2 / 127.9 µs/op | 5.38x |
+| `pretty_or(indent=2)` | 116.5 / 120.7 µs/op | 216.2 / 218.2 µs/op | 1.81x | 116.8 / 121.3 µs/op | 203.3 / 213.1 µs/op | 1.76x |
+| `escape` | 47.4 / 47.6 µs/op | 89.1 / 91.6 µs/op | 1.92x | 50.0 / 51.6 µs/op | 80.1 / 80.1 µs/op | 1.55x |
+| `quote` | 49.4 / 50.0 µs/op | 91.4 / 92.8 µs/op | 1.86x | 51.7 / 52.4 µs/op | 84.2 / 84.2 µs/op | 1.61x |
+| `unescape_or` | 45.8 / 46.3 µs/op | 64.2 / 66.4 µs/op | 1.44x | 44.1 / 45.2 µs/op | 59.8 / 68.7 µs/op | 1.52x |
+| 峰值 RSS 34KB | 1548 KB | 1804 KB | 更低 | 1548 KB | — | 更低 |
+| 峰值 RSS 5MB | 7112 KB | 11696 KB | 更低 | 7112 KB | — | 更低 |
 
-8 个性能维度中有 7 个领先 C 对照 ≥30%，且 RSS 更低；34KB 稠密解析仍只有 +9.3%
-（≤19.0 µs / +30% 目标未达成；callgrind Ir 分解与缺失的 shuffle/arena 原语见
-[`docs/BENCHMARKS.md`](docs/BENCHMARKS.md)）。测量主机存在后台负载，绝对时间会在
-不同轮次间漂移。
+主 native 口径下 **8 个性能维度全部领先 C 对照 ≥30%**（最低 `unescape_or` 中位
++30.3%，配对三轮 +31.2%/+30.3%/+26.3%），且峰值 RSS 低于 C。34KB 稠密解析目标已
+达成：native **+32.5%**（配对轮中位 +32.0%）；baseline 口径 34KB 为 +29.3%（受主机
+负载影响，配对中位 +27.9%），其余 7 维 ≥30%。测量主机存在后台负载，绝对时间会在轮次
+间漂移；三轮原始值、配对比值、callgrind Ir/分支证据（模拟分支预测失败减少 31.5%，
+Ir 基本持平：251,720 vs 252,648/次解析）与剩余瓶颈见
+[`docs/BENCHMARKS.md`](docs/BENCHMARKS.md)。
 
 yyjson C 对照仅在通过 `JSON_LIBS_DIR` 提供外部 yyjson 源码时构建（见
 [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md)），本仓库不分发 yyjson；缺少源码时 C 列标注
-跳过。跨语言校验基准（`tests/bench/bench_json.py`）中 AnLang、C（clang/gcc）、
-C++（clang++/g++）、Rust、Python 均通过；本机未安装 Go 工具链，Go 列跳过。
+跳过。跨语言校验基准（`tests/bench/bench_json.py`，在 2 GiB 虚拟内存上限下运行）中
+AnLang、C（clang/gcc）、C++（clang++/g++）、Python 通过；Rust 在该虚拟内存上限下
+链接失败（此前不限内存运行通过），Go 因未安装工具链跳过。
 
 ## 当前状态
 

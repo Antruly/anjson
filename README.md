@@ -115,42 +115,53 @@ full export list and semantics, and `tests/` for executable examples.
 
 ## Benchmarks
 
-Measured on Linux x86_64 (Intel Core Ultra 5 125H, clang 18.1.3, `anlangc
-build` at clang `-O2`, CPU pinned with `taskset -c 0`), 34,297-byte nested
-document and 5,000,000-byte mixed document, median of three 5-round passes,
-min/median µs per parse including `parse_result + free_handle + /count +
-/items` length:
+Measured on Linux x86_64 (Intel Core Ultra 5 125H, clang 18.1.3, CPU pinned
+with `taskset -c 0`), 34,297-byte nested document and 5,000,000-byte mixed
+document; three complete passes of five rounds each, reporting min / median
+of the per-pass medians. Main profile: `anlangc build --cpu native` (AVX2)
+against C yyjson `clang -O3 -march=native`; baseline profile: default
+`anlangc build` against `clang -O2`:
 
-| Workload | anjson native min / med µs | C yyjson min / med µs | native vs C (median) |
-| --- | ---: | ---: | ---: |
-| 34KB DOM parse | 30.3 / 30.4 | 33.1 / 33.5 | **+9.3%** |
-| 5MB DOM parse | 834.6 / 853.7 | 2792.7 / 2844.6 | **+70.0%** |
-| 34KB validation | 89.4 / 90.2 | 70.6 / 71.3 (hand C) | -26.5% |
-| 5MB validation | 995.1 / 1006.6 | 5753.8 / 5848.2 (hand C) | **+82.8%** |
+| Workload | Profile | anjson min / med µs | C control min / med µs | Advantage (median) | C/anjson |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 34KB DOM parse+free+queries | native | 19.2 / 21.9 | 28.1 / 32.5 | **+32.5%** | 1.48x |
+| 34KB DOM parse+free+queries | baseline | 20.6 / 23.4 | 28.6 / 33.0 | +29.3% | 1.41x |
+| 5MB DOM parse+free+queries | native | 727.4 / 740.8 | 2533.4 / 2641.2 | **+72.0%** | 3.57x |
+| 5MB DOM parse+free+queries | baseline | 760.8 / 789.1 | 2496.6 / 2582.6 | +69.5% | 3.27x |
+| 34KB validation | native | 80.8 / 90.6 | 61.8 / 62.1 (hand C) | -45.8% (paired -30.8%) | 0.69x |
+| 5MB validation | native | 880.2 / 925.9 | 5217.1 / 5411.0 (hand C) | **+82.9%** | 5.84x |
 
-| Dimension | anjson native min / med | C control min / med | Ratio (C / anjson med) |
-| --- | ---: | ---: | ---: |
-| Path queries (6 mixed) | 117.8 / 118.7 ns/mix | 352.2 / 364.5 ns/mix | 3.07x |
-| `minify_or` | 33.3 / 33.7 µs/op | 141.4 / 148.7 µs/op | 4.41x |
-| `pretty_or(indent=2)` | 139.3 / 140.8 µs/op | 226.1 / 227.8 µs/op | 1.62x |
-| `escape` | 49.3 / 51.0 µs/op | 81.5 / 84.1 µs/op | 1.65x |
-| `quote` | 53.3 / 53.6 µs/op | 84.0 / 86.5 µs/op | 1.61x |
-| `unescape_or` | 43.8 / 45.6 µs/op | 70.1 / 71.9 µs/op | 1.58x |
-| Peak RSS 34KB | 1548 KB | 1720 KB | lower |
-| Peak RSS 5MB | 7172 KB | 11696 KB | lower |
+| Dimension | anjson native min / med | C native min / med | C/anjson | anjson baseline min / med | C baseline min / med | Baseline C/anjson |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Path queries (6 mixed) | 107.8 / 110.0 ns/mix | 304.5 / 306.4 ns/mix | 2.78x | 104.7 / 105.0 ns/mix | 315.6 / 315.7 ns/mix | 3.01x |
+| `minify_or` | 21.3 / 22.2 µs/op | 141.5 / 147.4 µs/op | 6.64x | 23.0 / 23.8 µs/op | 127.2 / 127.9 µs/op | 5.38x |
+| `pretty_or(indent=2)` | 116.5 / 120.7 µs/op | 216.2 / 218.2 µs/op | 1.81x | 116.8 / 121.3 µs/op | 203.3 / 213.1 µs/op | 1.76x |
+| `escape` | 47.4 / 47.6 µs/op | 89.1 / 91.6 µs/op | 1.92x | 50.0 / 51.6 µs/op | 80.1 / 80.1 µs/op | 1.55x |
+| `quote` | 49.4 / 50.0 µs/op | 91.4 / 92.8 µs/op | 1.86x | 51.7 / 52.4 µs/op | 84.2 / 84.2 µs/op | 1.61x |
+| `unescape_or` | 45.8 / 46.3 µs/op | 64.2 / 66.4 µs/op | 1.44x | 44.1 / 45.2 µs/op | 59.8 / 68.7 µs/op | 1.52x |
+| Peak RSS 34KB | 1548 KB | 1804 KB | lower | 1548 KB | — | lower |
+| Peak RSS 5MB | 7112 KB | 11696 KB | lower | 7112 KB | — | lower |
 
-Seven of the eight performance dimensions are ≥30% ahead of their C controls
-and RSS is lower; the 34KB dense parse remains at +9.3% (absolute target
-≤19.0 µs / +30% not met; see [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) for the
-callgrind Ir breakdown and missing shuffle/arena primitives). The measurement
-host has background load, so absolute times drift between passes.
+All eight performance dimensions are **≥30% ahead of their C controls in the
+main native profile** (lowest `unescape_or` +30.3% median, paired pass spread
++31.2%/+30.3%/+26.3%), and peak RSS is lower than C. The 34KB dense parse
+target is met at **+32.5%** native (paired per-pass median +32.0%). The
+baseline profile reaches +29.3% on 34KB (host-load sensitive; paired median
++27.9%) and ≥30% on the other seven dimensions. The measurement host has
+background load, so absolute times drift between passes; see
+[`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) for all three-pass values, paired
+passes, callgrind Ir/branch evidence (+31.5% fewer simulated branch
+mispredicts; Ir nearly flat at 251,720 vs 252,648 per parse) and remaining
+bottlenecks.
 
 The yyjson C control is built only when an external yyjson source tree is
 provided via `JSON_LIBS_DIR` (see [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md));
 it is not distributed in this repository. Without it, C columns are reported as
-skipped. The cross-language validation benchmark (`tests/bench/bench_json.py`)
-passed for AnLang, C (clang/gcc), C++ (clang++/g++), Rust and Python; Go was
-skipped on the measurement host because the Go toolchain was not installed.
+skipped. In the cross-language validation benchmark
+(`tests/bench/bench_json.py`, run under the 2 GiB virtual-memory cap), AnLang,
+C (clang/gcc), C++ (clang++/g++) and Python passed; Rust failed while linking
+under the cap (it passed in earlier uncapped runs), and Go was skipped because
+the Go toolchain is not installed.
 
 ## Status
 

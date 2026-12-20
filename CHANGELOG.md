@@ -20,8 +20,16 @@ Entries are generated from conventional commit subjects.
 - Add fast number/literal parsing and unchecked node arena writes.
 - Tune dense key scans, string-array helper and value dispatch; avoid the
   indirect jump in value dispatch via a masked bracket check.
-- Update `docs/BENCHMARKS.md` and README benchmark tables with three-pass
-  measurements, callgrind instruction breakdown and remaining bottlenecks.
+- Write DOM nodes through a raw `vec.data_addr_u32` arena pointer with
+  packed 4×u32 stores, and keep container state/counters as `u32`.
+- Overlap escape/control/high validation with quote-only scans, cache clean
+  32-byte quote windows across keys, string values and the string-array fast
+  path, pair string-array quotes with BLSR/TZCNT, and look ahead past commas
+  in the after-value path.
+- Measure both the main native profile (`anlangc --cpu native` vs
+  `clang -O3 -march=native`) and the baseline profile in the DOM/query/writer
+  benchmarks; update `docs/BENCHMARKS.md` and README tables with three-pass
+  measurements, RSS, callgrind Ir/branch evidence and remaining bottlenecks.
 
 ### Added
 
