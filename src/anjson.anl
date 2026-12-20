@@ -1,0 +1,2267 @@
+(anl 1
+  (module anjson)
+
+  (type enum doc_result
+    (variant ok (field handle i64))
+    (variant err (field offset i64)))
+
+  (fn hex_digit
+    (params (n u32)) (ret u32) (effects alloc)
+    (if (lt n (const u32 10)) (do (return (add (const u32 48) n))) (do))
+    (return (add (const u32 87) n)))
+
+  (fn append_range_inline
+    (inline)
+    (params (h i64) (s string) (a u64) (b u64)) (ret bool) (effects alloc)
+    (return (bytes.append_range h s a b)))
+
+  (fn emit_escape_byte_native
+    (params (h i64) (b u8)) (ret bool) (effects alloc)
+    (if (eq b (const u8 34)) (do (return (bytes.append2_u8 h (const u32 92) (const u32 34)))) (do))
+    (if (eq b (const u8 92)) (do (return (bytes.append2_u8 h (const u32 92) (const u32 92)))) (do))
+    (if (eq b (const u8 10)) (do (return (bytes.append2_u8 h (const u32 92) (const u32 110)))) (do))
+    (if (eq b (const u8 13)) (do (return (bytes.append2_u8 h (const u32 92) (const u32 114)))) (do))
+    (if (eq b (const u8 9)) (do (return (bytes.append2_u8 h (const u32 92) (const u32 116)))) (do))
+    (if (eq b (const u8 8)) (do (return (bytes.append2_u8 h (const u32 92) (const u32 98)))) (do))
+    (if (eq b (const u8 12)) (do (return (bytes.append2_u8 h (const u32 92) (const u32 102)))) (do))
+    (let ok (bytes.append_str h "\\u00"))
+    (set ok (bytes.append_u8 h (call hex_digit (shr (cast wrap u32 b) (const u32 4)))))
+    (set ok (bytes.append_u8 h (call hex_digit (band (cast wrap u32 b) (const u32 15)))))
+    (return ok))
+
+  (fn escape_into_bytes_native
+    (inline)
+    (params (h i64) (s string)) (ret bool) (effects alloc)
+    (let n (str.len s))
+    (let i (const u64 0))
+    (let last (const u64 0))
+    (let ok (const bool true))
+    (let mask (const u32 0))
+    (let bit (const u64 0))
+    (let pos (const u64 0))
+    (let b (const u8 0))
+    (let block (simd.splat_u8 (const u32 0)))
+    (let hit (simd.splat_u8 (const u32 0)))
+    (let vq (simd.splat_u8 (const u32 34)))
+    (let vb (simd.splat_u8 (const u32 92)))
+    (let vc (simd.splat_u8 (const u32 32)))
+    (while (and ok (le (add i (const u64 16)) n)) (do
+      (set block (simd.load_str16 s i))
+      (set hit (simd.or (simd.eq block vq) (simd.or (simd.eq block vb) (simd.lt block vc))))
+      (set mask (simd.movemask hit))
+      (while (ne mask (const u32 0)) (do
+        (set bit (cast wrap u64 (bit.ctz_u32 mask)))
+        (set pos (add i bit))
+        (set b (str.byte_at s pos))
+        (if (eq b (const u8 34))
+          (do (set ok (bytes.append_range2_u8 h s last pos (const u32 92) (const u32 34))))
+          (do
+            (if (eq b (const u8 92))
+              (do (set ok (bytes.append_range2_u8 h s last pos (const u32 92) (const u32 92))))
+              (do
+                (set ok (call append_range_inline h s last pos))
+                (if ok (do (set ok (call emit_escape_byte_native h b))) (do))))))
+        (set last (add pos (const u64 1)))
+        (set mask (band mask (sub mask (const u32 1))))))
+      (set i (add i (const u64 16)))))
+    (while (and ok (lt i n)) (do
+      (set b (str.byte_at s i))
+      (if (or (eq b (const u8 34)) (or (eq b (const u8 92)) (lt b (const u8 32)))) (do
+        (set ok (call append_range_inline h s last i))
+        (if ok (do (set ok (call emit_escape_byte_native h b))) (do))
+        (set last (add i (const u64 1))))
+        (do))
+      (set i (add i (const u64 1)))))
+    (if ok (do (set ok (call append_range_inline h s last n))) (do))
+    (return ok))
+
+  (fn escape
+    (doc "escape JSON string contents without quotes")
+    (params (s string)) (ret string) (effects alloc)
+    (let h (bytes.new (add (mul (str.len s) (const u64 2)) (const u64 16))))
+    (let ok (call escape_into_bytes_native h s))
+    (drop ok)
+    (let out (bytes.take_string h))
+    (bytes.free h)
+    (return out))
+
+  (fn quote
+    (doc "serialize string as a JSON string literal")
+    (params (s string)) (ret string) (effects alloc)
+    (let h (bytes.new (add (mul (str.len s) (const u64 2)) (const u64 18))))
+    (let ok (bytes.append_u8 h (const u32 34)))
+    (set ok (call escape_into_bytes_native h s))
+    (set ok (bytes.append_u8 h (const u32 34)))
+    (drop ok)
+    (let out (bytes.take_string h))
+    (bytes.free h)
+    (return out))
+
+  (fn json_hex_value
+    (params (c u8)) (ret i64) (effects alloc)
+    (if (and (ge c (const u8 48)) (le c (const u8 57)))
+      (do (return (cast wrap i64 (sub c (const u8 48))))) (do))
+    (if (and (ge c (const u8 65)) (le c (const u8 70)))
+      (do (return (cast wrap i64 (add (sub c (const u8 65)) (const u8 10))))) (do))
+    (if (and (ge c (const u8 97)) (le c (const u8 102)))
+      (do (return (cast wrap i64 (add (sub c (const u8 97)) (const u8 10))))) (do))
+    (return (const i64 -1)))
+
+  (fn json_read_hex4
+    (params (s string) (pos u64)) (ret i64) (effects alloc)
+    (let n (str.len s))
+    (if (gt (add pos (const u64 4)) n) (do (return (const i64 -1))) (do))
+    (let v (const u64 0))
+    (let k (const u64 0))
+    (let d (const i64 0))
+    (while (lt k (const u64 4)) (do
+      (set d (call json_hex_value (str.byte_at s (add pos k))))
+      (if (lt d (const i64 0)) (do (return (const i64 -1))) (do))
+      (set v (add (shl v (const u64 4)) (cast wrap u64 d)))
+      (set k (add k (const u64 1)))))
+    (return (cast wrap i64 v)))
+
+  (fn json_emit_utf8
+    (params (h i64) (cp u32)) (ret bool) (effects alloc)
+    (let ok (const bool true))
+    (if (lt cp (const u32 128)) (do
+      (set ok (vec.push_u32 h cp))
+      (return ok)) (do))
+    (if (lt cp (const u32 2048)) (do
+      (set ok (vec.push_u32 h (add (const u32 192) (shr cp (const u32 6)))))
+      (set ok (vec.push_u32 h (add (const u32 128) (band cp (const u32 63)))))
+      (return ok)) (do))
+    (if (lt cp (const u32 65536)) (do
+      (set ok (vec.push_u32 h (add (const u32 224) (shr cp (const u32 12)))))
+      (set ok (vec.push_u32 h (add (const u32 128) (band (shr cp (const u32 6)) (const u32 63)))))
+      (set ok (vec.push_u32 h (add (const u32 128) (band cp (const u32 63)))))
+      (return ok)) (do))
+    (set ok (vec.push_u32 h (add (const u32 240) (shr cp (const u32 18)))))
+    (set ok (vec.push_u32 h (add (const u32 128) (band (shr cp (const u32 12)) (const u32 63)))))
+    (set ok (vec.push_u32 h (add (const u32 128) (band (shr cp (const u32 6)) (const u32 63)))))
+    (set ok (vec.push_u32 h (add (const u32 128) (band cp (const u32 63)))))
+    (return ok))
+
+  (fn put_byte_bytes_native
+    (inline)
+    (params (h i64) (v u32)) (ret unit) (effects alloc)
+    (let ok (bytes.append_u8 h v))
+    (drop ok)
+    (return (const unit)))
+
+  (fn json_emit_utf8_bytes
+    (params (h i64) (cp u32)) (ret bool) (effects alloc)
+    (let ok (const bool true))
+    (if (lt cp (const u32 128)) (do
+      (set ok (bytes.append_u8 h cp))
+      (return ok)) (do))
+    (if (lt cp (const u32 2048)) (do
+      (set ok (bytes.append_u8 h (add (const u32 192) (shr cp (const u32 6)))))
+      (set ok (bytes.append_u8 h (add (const u32 128) (band cp (const u32 63)))))
+      (return ok)) (do))
+    (if (lt cp (const u32 65536)) (do
+      (set ok (bytes.append_u8 h (add (const u32 224) (shr cp (const u32 12)))))
+      (set ok (bytes.append_u8 h (add (const u32 128) (band (shr cp (const u32 6)) (const u32 63)))))
+      (set ok (bytes.append_u8 h (add (const u32 128) (band cp (const u32 63)))))
+      (return ok)) (do))
+    (set ok (bytes.append_u8 h (add (const u32 240) (shr cp (const u32 18)))))
+    (set ok (bytes.append_u8 h (add (const u32 128) (band (shr cp (const u32 12)) (const u32 63)))))
+    (set ok (bytes.append_u8 h (add (const u32 128) (band (shr cp (const u32 6)) (const u32 63)))))
+    (set ok (bytes.append_u8 h (add (const u32 128) (band cp (const u32 63)))))
+    (return ok))
+
+  (fn unescape_escape_at_native
+    (params (h i64) (s string) (pos u64) (n u64)) (ret i64) (effects alloc)
+    (if (ge (add pos (const u64 1)) n) (do (return (const i64 -1))) (do))
+    (let b (str.byte_at s (add pos (const u64 1))))
+    (if (eq b (const u8 34)) (do (call put_byte_bytes_native h (const u32 34)) (return (cast wrap i64 (add pos (const u64 2))))) (do))
+    (if (eq b (const u8 92)) (do (call put_byte_bytes_native h (const u32 92)) (return (cast wrap i64 (add pos (const u64 2))))) (do))
+    (if (eq b (const u8 47)) (do (call put_byte_bytes_native h (const u32 47)) (return (cast wrap i64 (add pos (const u64 2))))) (do))
+    (if (eq b (const u8 98)) (do (call put_byte_bytes_native h (const u32 8)) (return (cast wrap i64 (add pos (const u64 2))))) (do))
+    (if (eq b (const u8 102)) (do (call put_byte_bytes_native h (const u32 12)) (return (cast wrap i64 (add pos (const u64 2))))) (do))
+    (if (eq b (const u8 110)) (do (call put_byte_bytes_native h (const u32 10)) (return (cast wrap i64 (add pos (const u64 2))))) (do))
+    (if (eq b (const u8 114)) (do (call put_byte_bytes_native h (const u32 13)) (return (cast wrap i64 (add pos (const u64 2))))) (do))
+    (if (eq b (const u8 116)) (do (call put_byte_bytes_native h (const u32 9)) (return (cast wrap i64 (add pos (const u64 2))))) (do))
+    (if (ne b (const u8 117)) (do (return (const i64 -1))) (do))
+    (let cu (call json_read_hex4 s (add pos (const u64 2))))
+    (if (lt cu (const i64 0)) (do (return (const i64 -1))) (do))
+    (if (and (ge cu (const i64 55296)) (le cu (const i64 56319))) (do
+      (if (gt (add pos (const u64 12)) n) (do (return (const i64 -1))) (do))
+      (if (or (ne (str.byte_at s (add pos (const u64 6))) (const u8 92))
+              (ne (str.byte_at s (add pos (const u64 7))) (const u8 117)))
+        (do (return (const i64 -1))) (do))
+      (let lo (call json_read_hex4 s (add pos (const u64 8))))
+      (if (or (lt lo (const i64 56320)) (gt lo (const i64 57343)))
+        (do (return (const i64 -1))) (do))
+      (let cp (cast wrap u32 (add (const u64 65536) (add (shl (cast wrap u64 (sub cu (const i64 55296))) (const u64 10)) (cast wrap u64 (sub lo (const i64 56320)))))))
+      (let o1 (call json_emit_utf8_bytes h cp))
+      (drop o1)
+      (return (cast wrap i64 (add pos (const u64 12)))))(do
+    (if (and (ge cu (const i64 56320)) (le cu (const i64 57343)))
+      (do (return (const i64 -1))) (do))
+    (let o2 (call json_emit_utf8_bytes h (cast wrap u32 cu)))
+    (drop o2)
+    (return (cast wrap i64 (add pos (const u64 6)))))))
+
+  (fn unescape_or
+    (doc "decode JSON string contents (without quotes) to raw bytes; invalid escape or control byte returns fallback")
+    (params (s string) (fallback string)) (ret string) (effects alloc)
+    (let n (str.len s))
+    (if (eq n (const u64 0)) (do (return "")) (do))
+    (let h (bytes.new (add n (const u64 16))))
+    (if (le h (const i64 0)) (do (return fallback)) (do))
+    (let i (const u64 0))
+    (let last (const u64 0))
+    (let mask (const u32 0))
+    (let bit (const u64 0))
+    (let pos (const u64 0))
+    (let nextb (const u8 0))
+    (let next (const i64 0))
+    (let off (const u64 0))
+    (let block (simd.splat_u8 (const u32 0)))
+    (let hit (simd.splat_u8 (const u32 0)))
+    (let vb (simd.splat_u8 (const u32 92)))
+    (let vc (simd.splat_u8 (const u32 32)))
+    (while (le (add i (const u64 16)) n)
+      (do
+        (set block (simd.load_str16 s i))
+        (set mask (simd.movemask (simd.eq block vb)))
+        (set hit (simd.lt block vc))
+        (if (ne (simd.movemask hit) (const u32 0))
+          (do (bytes.free h) (return fallback))
+          (do))
+        (if (gt last i)
+          (do
+            (set off (sub last i))
+            (set mask (band mask (shl (const u32 4294967295) (cast wrap u32 off)))))
+          (do))
+        (while (ne mask (const u32 0))
+          (do
+            (set bit (cast wrap u64 (bit.ctz_u32 mask)))
+            (set pos (add i bit))
+            (set nextb (str.byte_at s (add pos (const u64 1))))
+            (if (eq nextb (const u8 34))
+              (do
+                (let a1 (bytes.append_range_u8 h s last pos (const u32 34)))
+                (drop a1)
+                (set last (add pos (const u64 2))))
+              (do
+                (if (eq nextb (const u8 92))
+                  (do
+                    (let a2 (bytes.append_range_u8 h s last pos (const u32 92)))
+                    (drop a2)
+                    (set last (add pos (const u64 2)))
+                    (if (lt bit (const u64 15))
+                      (do (set mask (band mask (sub mask (const u32 1)))))
+                      (do)))
+                  (do
+                    (let a3 (call append_range_inline h s last pos))
+                    (drop a3)
+                    (set next (call unescape_escape_at_native h s pos n))
+                    (if (lt next (const i64 0))
+                      (do (bytes.free h) (return fallback))
+                      (do))
+                    (set last (cast wrap u64 next))))))
+            (set mask (band mask (sub mask (const u32 1))))))
+        (set i (add i (const u64 16)))))
+    (while (lt i n)
+      (do
+        (if (lt i last)
+          (do (set i (add i (const u64 1))))
+          (do
+            (set nextb (str.byte_at s i))
+            (if (eq nextb (const u8 92))
+              (do
+                (let a4 (call append_range_inline h s last i))
+                (drop a4)
+                (set next (call unescape_escape_at_native h s i n))
+                (if (lt next (const i64 0))
+                  (do (bytes.free h) (return fallback))
+                  (do))
+                (set last (cast wrap u64 next))
+                (set i (cast wrap u64 next)))
+              (do
+                (if (lt nextb (const u8 32))
+                  (do (bytes.free h) (return fallback))
+                  (do))
+                (set i (add i (const u64 1)))))))))
+    (if (eq last (const u64 0))
+      (do (bytes.free h) (return s))
+      (do))
+    (let a5 (call append_range_inline h s last n))
+    (drop a5)
+    (let out (bytes.take_string h))
+    (bytes.free h)
+    (return out))
+
+  (fn u64_literal
+    (params (x u64)) (ret string) (effects alloc)
+    (return (str.from_u64 x)))
+
+  (fn i64_literal
+    (params (x i64)) (ret string) (effects alloc)
+    (return (str.from_i64 x)))
+
+  (fn bool_literal
+    (params (b bool)) (ret string) (effects alloc)
+    (if b (do (return "true")) (do))
+    (return "false"))
+
+  (fn null_literal
+    (params) (ret string) (effects alloc)
+    (return "null"))
+
+  (fn err_at
+    (params (pos i64)) (ret i64) (effects alloc)
+    (return (sub (const i64 0) (add pos (const i64 1)))))
+
+  (fn is_hex
+    (params (c u8)) (ret bool) (effects alloc)
+    (if (and (ge c (const u8 48)) (le c (const u8 57))) (do (return (const bool true))) (do))
+    (if (and (ge c (const u8 65)) (le c (const u8 70))) (do (return (const bool true))) (do))
+    (return (and (ge c (const u8 97)) (le c (const u8 102)))))
+
+  (fn is_digit
+    (params (c u8)) (ret bool) (effects alloc)
+    (if (and (ge c (const u8 48)) (le c (const u8 57))) (do (return (const bool true))) (do))
+    (return (const bool false)))
+
+  (fn valid_escape
+    (params (c u8)) (ret bool) (effects alloc)
+    (if (eq c (const u8 34)) (do (return (const bool true))) (do))
+    (if (eq c (const u8 92)) (do (return (const bool true))) (do))
+    (if (eq c (const u8 47)) (do (return (const bool true))) (do))
+    (if (eq c (const u8 98)) (do (return (const bool true))) (do))
+    (if (eq c (const u8 102)) (do (return (const bool true))) (do))
+    (if (eq c (const u8 110)) (do (return (const bool true))) (do))
+    (if (eq c (const u8 114)) (do (return (const bool true))) (do))
+    (return (eq c (const u8 116))))
+
+  (fn is_ws
+    (params (c u8)) (ret bool) (effects alloc)
+    (if (eq c (const u8 32)) (do (return (const bool true))) (do))
+    (if (eq c (const u8 9)) (do (return (const bool true))) (do))
+    (if (eq c (const u8 10)) (do (return (const bool true))) (do))
+    (return (eq c (const u8 13))))
+
+  (fn skip_ws
+    (params (s string) (pos i64)) (ret i64) (effects alloc)
+    (let n (cast wrap i64 (str.len s)))
+    (let i pos)
+    (while (and (lt i n) (call is_ws (str.byte_at s (cast wrap u64 i)))) (do
+      (set i (add i (const i64 1)))))
+    (return i))
+
+  (fn starts_at
+    (params (s string) (pos i64) (lit string)) (ret bool) (effects alloc)
+    (let n (cast wrap i64 (str.len s)))
+    (let ln (cast wrap i64 (str.len lit)))
+    (if (gt (add pos ln) n) (do (return (const bool false))) (do))
+    (let i (const i64 0))
+    (let ok (const bool true))
+    (let a (const u8 0))
+    (let b (const u8 0))
+    (while (and ok (lt i ln)) (do
+      (set a (str.byte_at s (cast wrap u64 (add pos i))))
+      (set b (str.byte_at lit (cast wrap u64 i)))
+      (if (ne a b) (do (set ok (const bool false))) (do))
+      (set i (add i (const i64 1)))))
+    (return ok))
+
+  (fn scan_string_valid_native
+    (params (s string) (pos i64) (n i64)) (ret i64) (effects alloc)
+    (let slen (str.len s))
+    (let i (add (cast wrap u64 pos) (const u64 1)))
+    (let c (const u8 0))
+    (let mask (const u32 0))
+    (let bit (const u64 0))
+    (let ul (const u64 0))
+    (let np (const i64 0))
+    (let block (simd.splat_u8 (const u32 0)))
+    (let hit (simd.splat_u8 (const u32 0)))
+    (let vq (simd.splat_u8 (const u32 34)))
+    (let vb (simd.splat_u8 (const u32 92)))
+    (let vc (simd.splat_u8 (const u32 32)))
+    (let vh (simd.splat_u8 (const u32 127)))
+    (while (lt i slen) (do
+      (if (and (ge slen (const u64 16)) (le i (sub slen (const u64 16)))) (do
+        (set block (simd.load_str16 s i))
+        (set hit (simd.or (simd.or (simd.eq block vq) (simd.eq block vb))
+                          (simd.or (simd.lt block vc) (simd.gt block vh))))
+        (set mask (simd.movemask hit))
+        (if (eq mask (const u32 0))
+          (do (set i (add i (const u64 16))) (continue))
+          (do
+            (set bit (cast wrap u64 (bit.ctz_u32 mask)))
+            (set i (add i bit))))) (do))
+      (set c (str.byte_at s i))
+      (if (eq c (const u8 34)) (do (return (cast wrap i64 (add i (const u64 1))))) (do))
+      (if (eq c (const u8 92)) (do
+        (set np (call parse_escape s (cast wrap i64 i)))
+        (if (lt np (const i64 0)) (do (return np)) (do))
+        (set i (cast wrap u64 np))
+        (continue)) (do))
+      (if (lt c (const u8 32)) (do (return (call err_at (cast wrap i64 i)))) (do))
+      (if (ge c (const u8 128)) (do
+        (set ul (call utf8_len_native s i slen))
+        (if (eq ul (const u64 0)) (do (return (call err_at (cast wrap i64 i)))) (do))
+        (set i (add i ul))) (do
+        (set i (add i (const u64 1)))))))
+    (return (call err_at (cast wrap i64 slen))))
+
+  (fn parse_escape
+    (doc "parse a JSON escape starting at backslash; returns next pos or negative error")
+    (params (s string) (pos i64)) (ret i64) (effects alloc)
+    (let n (cast wrap i64 (str.len s)))
+    (let esc (const u8 0))
+    (let i (const i64 0))
+    (let ok (const bool true))
+    (let hc (const u8 0))
+    (let cu (const i64 0))
+    (let lo (const i64 0))
+    (if (ge (add pos (const i64 1)) n) (do (return (call err_at pos))) (do))
+    (set esc (str.byte_at s (cast wrap u64 (add pos (const i64 1)))))
+    (if (eq esc (const u8 117)) (do
+      (if (ge (add pos (const i64 5)) n) (do (return (call err_at pos))) (do))
+      (set i (const i64 2))
+      (set ok (const bool true))
+      (while (and ok (le i (const i64 5))) (do
+        (set hc (str.byte_at s (cast wrap u64 (add pos i))))
+        (if (not (call is_hex hc)) (do (set ok (const bool false))) (do))
+        (set i (add i (const i64 1)))))
+      (if (not ok) (do (return (call err_at (add pos (const i64 1))))) (do))
+      (set cu (call json_read_hex4 s (cast wrap u64 (add pos (const i64 2)))))
+      (if (lt cu (const i64 0)) (do (return (call err_at (add pos (const i64 1))))) (do))
+      (if (and (ge cu (const i64 55296)) (le cu (const i64 56319))) (do
+        (if (gt (add pos (const i64 12)) n) (do (return (call err_at pos))) (do))
+        (if (or (ne (str.byte_at s (cast wrap u64 (add pos (const i64 6)))) (const u8 92))
+                (ne (str.byte_at s (cast wrap u64 (add pos (const i64 7)))) (const u8 117)))
+          (do (return (call err_at (add pos (const i64 6))))) (do))
+        (set lo (call json_read_hex4 s (cast wrap u64 (add pos (const i64 8)))))
+        (if (or (lt lo (const i64 56320)) (gt lo (const i64 57343)))
+          (do (return (call err_at (add pos (const i64 8))))) (do))
+        (return (add pos (const i64 12)))) (do))
+      (if (and (ge cu (const i64 56320)) (le cu (const i64 57343)))
+        (do (return (call err_at (add pos (const i64 1))))) (do))
+      (return (add pos (const i64 6)))) (do))
+    (if (call valid_escape esc) (do (return (add pos (const i64 2)))) (do))
+    (return (call err_at (add pos (const i64 1)))))
+
+  (fn parse_string
+    (doc "parse JSON string at pos; returns next pos or negative error")
+    (params (s string) (pos i64)) (ret i64) (effects alloc)
+    (let slen (cast wrap i64 (str.len s)))
+    (if (or (lt pos (const i64 0)) (ge pos slen)) (do (return (call err_at pos))) (do))
+    (if (ne (str.byte_at s (cast wrap u64 pos)) (const u8 34)) (do (return (call err_at pos))) (do))
+    (return (call scan_string_valid_native s pos slen)))
+
+  (fn number_end_valid_native
+    (params (s string) (start i64) (ends i64)) (ret bool) (effects alloc)
+    (let c (const u8 0))
+    (let digit_start start)
+    (let neg (const bool false))
+    (if (eq (str.byte_at s (cast wrap u64 start)) (const u8 45)) (do
+      (set neg (const bool true))
+      (set digit_start (add start (const i64 1)))) (do))
+    (let idx digit_start)
+    (let isreal (const bool false))
+    (let ov (const bool false))
+    (let mag (const u64 0))
+    (let d (const u64 0))
+    (while (lt idx ends) (do
+      (set c (str.byte_at s (cast wrap u64 idx)))
+      (if (and (ge c (const u8 48)) (le c (const u8 57))) (do
+        (set d (cast wrap u64 (sub c (const u8 48))))
+        (if (not ov)
+          (do
+            (if (or (gt mag (const u64 1844674407370955161))
+                    (and (eq mag (const u64 1844674407370955161)) (gt d (const u64 5))))
+              (do (set ov (const bool true)))
+              (do (set mag (add (mul mag (const u64 10)) d)))))
+          (do))
+        (set idx (add idx (const i64 1)))) (do
+        (set isreal (const bool true))
+        (set idx ends)))))
+    (if (or isreal (or ov (and neg (gt mag (const u64 9223372036854775808))))) (do
+      (let tok (str.slice s (cast wrap u64 start) (cast wrap u64 (sub ends start))))
+      (let nanv (fdiv (const f64 0.0) (const f64 0.0)))
+      (let dv (str.parse_f64_or tok nanv))
+      (return (not (call is_nan_native dv)))) (do))
+    (return (const bool true)))
+
+  (fn parse_number
+    (doc "parse JSON number at pos; returns next pos or negative error")
+    (params (s string) (pos i64)) (ret i64) (effects alloc)
+    (let n (cast wrap i64 (str.len s)))
+    (let i pos)
+    (if (and (lt i n) (eq (str.byte_at s (cast wrap u64 i)) (const u8 45)))
+      (do (set i (add i (const i64 1)))) (do))
+    (if (or (ge i n) (not (call is_digit (str.byte_at s (cast wrap u64 i)))))
+      (do (return (call err_at i))) (do))
+    (let c (str.byte_at s (cast wrap u64 i)))
+    (if (eq c (const u8 48)) (do
+      (set i (add i (const i64 1)))
+      (if (and (lt i n) (call is_digit (str.byte_at s (cast wrap u64 i))))
+        (do (return (call err_at i))) (do)))
+      (do
+        (while (and (lt i n) (call is_digit (str.byte_at s (cast wrap u64 i)))) (do
+          (set i (add i (const i64 1)))))))
+    (if (and (lt i n) (eq (str.byte_at s (cast wrap u64 i)) (const u8 46))) (do
+      (set i (add i (const i64 1)))
+      (if (or (ge i n) (not (call is_digit (str.byte_at s (cast wrap u64 i)))))
+        (do (return (call err_at i))) (do))
+      (while (and (lt i n) (call is_digit (str.byte_at s (cast wrap u64 i)))) (do
+        (set i (add i (const i64 1))))))
+      (do))
+    (if (and (lt i n) (or (eq (str.byte_at s (cast wrap u64 i)) (const u8 101))
+                          (eq (str.byte_at s (cast wrap u64 i)) (const u8 69)))) (do
+      (set i (add i (const i64 1)))
+      (if (and (lt i n) (or (eq (str.byte_at s (cast wrap u64 i)) (const u8 43))
+                            (eq (str.byte_at s (cast wrap u64 i)) (const u8 45))))
+        (do (set i (add i (const i64 1)))) (do))
+      (if (or (ge i n) (not (call is_digit (str.byte_at s (cast wrap u64 i)))))
+        (do (return (call err_at i))) (do))
+      (while (and (lt i n) (call is_digit (str.byte_at s (cast wrap u64 i)))) (do
+        (set i (add i (const i64 1))))))
+      (do))
+    (if (not (call number_end_valid_native s pos i)) (do (return (call err_at pos))) (do))
+    (return i))
+
+  (fn parse_value
+    (doc "recursive-descent JSON value parser")
+    (params (s string) (pos i64) (depth u64)) (ret i64) (effects alloc)
+    (if (gt depth (const u64 128)) (do (return (call err_at pos))) (do))
+    (let p (call skip_ws s pos))
+    (let n (cast wrap i64 (str.len s)))
+    (if (ge p n) (do (return (call err_at p))) (do))
+    (let c (str.byte_at s (cast wrap u64 p)))
+    (if (eq c (const u8 34)) (do (return (call parse_string s p))) (do))
+    (if (eq c (const u8 45)) (do (return (call parse_number s p))) (do))
+    (if (and (ge c (const u8 48)) (le c (const u8 57))) (do (return (call parse_number s p))) (do))
+    (if (eq c (const u8 91)) (do (return (call parse_array s p depth))) (do))
+    (if (eq c (const u8 123)) (do (return (call parse_object s p depth))) (do))
+    (if (call starts_at s p "true") (do (return (add p (const i64 4)))) (do))
+    (if (call starts_at s p "false") (do (return (add p (const i64 5)))) (do))
+    (if (call starts_at s p "null") (do (return (add p (const i64 4)))) (do))
+    (return (call err_at p)))
+
+  (fn parse_array
+    (params (s string) (pos i64) (depth u64)) (ret i64) (effects alloc)
+    (let n (cast wrap i64 (str.len s)))
+    (let p (call skip_ws s (add pos (const i64 1))))
+    (let c (const u8 0))
+    (if (lt p n) (do
+      (if (eq (str.byte_at s (cast wrap u64 p)) (const u8 93))
+        (do (return (add p (const i64 1))))
+        (do)))
+      (do))
+    (while (const bool true) (do
+      (set p (call parse_value s p (add depth (const u64 1))))
+      (if (lt p (const i64 0)) (do (return p)) (do))
+      (set p (call skip_ws s p))
+      (if (ge p n) (do (return (call err_at p))) (do))
+      (set c (str.byte_at s (cast wrap u64 p)))
+      (if (eq c (const u8 125)) (do (return (call err_at p))) (do))
+      (if (eq c (const u8 93)) (do (return (add p (const i64 1)))) (do))
+      (if (ne c (const u8 44)) (do (return (call err_at p))) (do))
+      (set p (call skip_ws s (add p (const i64 1))))))
+    (return (call err_at p)))
+
+  (fn parse_object
+    (params (s string) (pos i64) (depth u64)) (ret i64) (effects alloc)
+    (let n (cast wrap i64 (str.len s)))
+    (let p (call skip_ws s (add pos (const i64 1))))
+    (let c (const u8 0))
+    (if (lt p n) (do
+      (if (eq (str.byte_at s (cast wrap u64 p)) (const u8 125))
+        (do (return (add p (const i64 1))))
+        (do)))
+      (do))
+    (while (const bool true) (do
+      (if (or (ge p n) (ne (str.byte_at s (cast wrap u64 p)) (const u8 34)))
+        (do (return (call err_at p)))
+        (do))
+      (set p (call parse_string s p))
+      (if (lt p (const i64 0)) (do (return p)) (do))
+      (set p (call skip_ws s p))
+      (if (or (ge p n) (ne (str.byte_at s (cast wrap u64 p)) (const u8 58)))
+        (do (return (call err_at p)))
+        (do))
+      (set p (call skip_ws s (add p (const i64 1))))
+      (set p (call parse_value s p (add depth (const u64 1))))
+      (if (lt p (const i64 0)) (do (return p)) (do))
+      (set p (call skip_ws s p))
+      (if (ge p n) (do (return (call err_at p))) (do))
+      (set c (str.byte_at s (cast wrap u64 p)))
+      (if (eq c (const u8 125)) (do (return (add p (const i64 1)))) (do))
+      (if (ne c (const u8 44)) (do (return (call err_at p))) (do))
+      (set p (call skip_ws s (add p (const i64 1))))))
+    (return (call err_at p)))
+
+  (fn validate
+    (doc "validate JSON text; returns 0 if valid, else 1-based error byte offset")
+    (params (s string)) (ret i64) (effects alloc)
+    (let n (cast wrap i64 (str.len s)))
+    (let st (vec.new_u32 (const u64 16)))
+    (let pos (call skip_ws_native s (const i64 0) n))
+    (let depth (const i64 0))
+    (let want_value (const bool true))
+    (let failed (const bool false))
+    (let out (const i64 0))
+    (let c (const u8 0))
+    (let r (const i64 0))
+    (let top (const i64 0))
+    (let fbase (const i64 0))
+    (let kind (const u32 0))
+    (let state (const u32 0))
+    (let ep (const i64 0))
+    (let rr (const bool true))
+    (let rr2 (const bool true))
+    (let rr3 (const bool true))
+    (let pu (const u32 0))
+    (while (not failed) (do
+      (if want_value (do
+        (set pos (call skip_ws_native s pos n))
+        (if (ge pos n) (do (set out (add pos (const i64 1))) (set failed (const bool true)) (break)) (do))
+        (set c (str.byte_at s (cast wrap u64 pos)))
+        (if (or (eq c (const u8 91)) (eq c (const u8 123))) (do
+          (if (gt depth (const i64 0)) (do
+            (set fbase (mul (sub depth (const i64 1)) (const i64 2)))
+            (set rr (vec.set_u32 st (cast wrap u64 (add fbase (const i64 1))) (const u32 1)))
+            ) (do))
+          (set kind (if (eq c (const u8 91)) (const u32 0) (const u32 1)))
+          (set rr2 (vec.push_u32 st kind))
+          (set rr3 (vec.push_u32 st (const u32 0)))
+          (set depth (add depth (const i64 1)))
+          (set pos (add pos (const i64 1)))
+          (set want_value (const bool false))
+          (continue)) (do))
+        (if (eq c (const u8 34)) (do
+          (set r (call parse_string s pos))
+          (if (lt r (const i64 0)) (do (set out (sub (const i64 0) r)) (set failed (const bool true)) (break)) (do))
+          (set pos r)) (do
+          (if (or (eq c (const u8 45)) (call is_digit c)) (do
+            (set r (call parse_number s pos))
+            (if (lt r (const i64 0)) (do (set out (sub (const i64 0) r)) (set failed (const bool true)) (break)) (do))
+            (set pos r)) (do
+            (if (eq c (const u8 116)) (do
+              (if (and (le (add pos (const i64 4)) n)
+                       (and (eq (str.byte_at s (cast wrap u64 (add pos (const i64 1)))) (const u8 114))
+                            (and (eq (str.byte_at s (cast wrap u64 (add pos (const i64 2)))) (const u8 117))
+                                 (eq (str.byte_at s (cast wrap u64 (add pos (const i64 3)))) (const u8 101)))))
+                (do (set pos (add pos (const i64 4))))
+                (do (set out (add pos (const i64 1))) (set failed (const bool true)) (break)))) (do
+              (if (eq c (const u8 102)) (do
+                (if (and (le (add pos (const i64 5)) n)
+                         (and (eq (str.byte_at s (cast wrap u64 (add pos (const i64 1)))) (const u8 97))
+                              (and (eq (str.byte_at s (cast wrap u64 (add pos (const i64 2)))) (const u8 108))
+                                   (and (eq (str.byte_at s (cast wrap u64 (add pos (const i64 3)))) (const u8 115))
+                                        (eq (str.byte_at s (cast wrap u64 (add pos (const i64 4)))) (const u8 101))))))
+                  (do (set pos (add pos (const i64 5))))
+                  (do (set out (add pos (const i64 1))) (set failed (const bool true)) (break)))) (do
+                (if (eq c (const u8 110)) (do
+                  (if (and (le (add pos (const i64 4)) n)
+                           (and (eq (str.byte_at s (cast wrap u64 (add pos (const i64 1)))) (const u8 117))
+                                (and (eq (str.byte_at s (cast wrap u64 (add pos (const i64 2)))) (const u8 108))
+                                     (eq (str.byte_at s (cast wrap u64 (add pos (const i64 3)))) (const u8 108)))))
+                    (do (set pos (add pos (const i64 4))))
+                    (do (set out (add pos (const i64 1))) (set failed (const bool true)) (break)))) (do
+                  (set out (add pos (const i64 1)))
+                  (set failed (const bool true))
+          (break)))))))))))
+        (if (gt depth (const i64 0)) (do
+          (set fbase (mul (sub depth (const i64 1)) (const i64 2)))
+          (set rr (vec.set_u32 st (cast wrap u64 (add fbase (const i64 1))) (const u32 1)))
+          ) (do))
+        (set want_value (const bool false))) (do))
+      (if (eq depth (const i64 0)) (do (break)) (do))
+      (set top (sub depth (const i64 1)))
+      (set fbase (mul top (const i64 2)))
+      (set kind (vec.get_u32 st (cast wrap u64 fbase) (const u32 0)))
+      (set state (vec.get_u32 st (cast wrap u64 (add fbase (const i64 1))) (const u32 0)))
+      (if (eq kind (const u32 0)) (do
+        (set pos (call skip_ws_native s pos n))
+        (if (ge pos n) (do (set out (add pos (const i64 1))) (set failed (const bool true)) (break)) (do))
+        (set c (str.byte_at s (cast wrap u64 pos)))
+        (if (eq state (const u32 0)) (do
+          (if (eq c (const u8 93)) (do
+            (set pu (vec.pop_u32 st))
+            (set pu (vec.pop_u32 st))
+            (set pos (add pos (const i64 1)))
+            (set depth (sub depth (const i64 1)))
+            (set want_value (const bool false))
+            (continue)) (do))
+          (set want_value (const bool true))
+          (continue)) (do))
+        (if (eq c (const u8 93)) (do
+          (set pu (vec.pop_u32 st))
+          (set pu (vec.pop_u32 st))
+          (set pos (add pos (const i64 1)))
+          (set depth (sub depth (const i64 1)))
+          (set want_value (const bool false))
+          (continue)) (do))
+        (if (eq c (const u8 44)) (do
+          (set pos (add pos (const i64 1)))
+          (set want_value (const bool true))
+          (continue)) (do))
+        (set out (add pos (const i64 1)))
+        (set failed (const bool true))
+        (break)) (do
+        (if (or (eq state (const u32 0)) (eq state (const u32 2))) (do
+          (set pos (call skip_ws_native s pos n))
+          (if (ge pos n) (do (set out (add pos (const i64 1))) (set failed (const bool true)) (break)) (do))
+          (set c (str.byte_at s (cast wrap u64 pos)))
+          (if (and (eq state (const u32 0)) (eq c (const u8 125))) (do
+            (set pu (vec.pop_u32 st))
+            (set pu (vec.pop_u32 st))
+            (set pos (add pos (const i64 1)))
+            (set depth (sub depth (const i64 1)))
+            (set want_value (const bool false))
+            (continue)) (do))
+          (if (ne c (const u8 34)) (do
+            (set out (add pos (const i64 1)))
+            (set failed (const bool true))
+            (break)) (do))
+          (set r (call parse_string s pos))
+          (if (lt r (const i64 0)) (do
+            (set out (sub (const i64 0) r))
+            (set failed (const bool true))
+            (break)) (do))
+          (set pos (call skip_ws_native s r n))
+          (if (or (ge pos n) (ne (str.byte_at s (cast wrap u64 pos)) (const u8 58))) (do
+            (set out (add pos (const i64 1)))
+            (set failed (const bool true))
+            (break)) (do))
+          (set pos (add pos (const i64 1)))
+          (set want_value (const bool true))
+          (continue)) (do
+          (set pos (call skip_ws_native s pos n))
+          (if (ge pos n) (do (set out (add pos (const i64 1))) (set failed (const bool true)) (break)) (do))
+          (set c (str.byte_at s (cast wrap u64 pos)))
+          (if (eq c (const u8 125)) (do
+            (set pu (vec.pop_u32 st))
+            (set pu (vec.pop_u32 st))
+            (set pos (add pos (const i64 1)))
+            (set depth (sub depth (const i64 1)))
+            (set want_value (const bool false))
+            (continue)) (do))
+          (if (eq c (const u8 44)) (do
+            (set rr (vec.set_u32 st (cast wrap u64 (add fbase (const i64 1))) (const u32 2)))
+            (set pos (add pos (const i64 1)))
+            (continue)) (do))
+          (set out (add pos (const i64 1)))
+          (set failed (const bool true))
+          (break)))))))
+    (if (not failed)
+      (do
+        (set ep (call skip_ws_native s pos n))
+        (if (ne ep n) (do (set out (add ep (const i64 1)))) (do)))
+      (do))
+    (vec.free_u32 st)
+    (return out))
+
+  (fn valid
+    (doc "strict JSON validation")
+    (params (s string)) (ret bool) (effects alloc)
+    (return (eq (call validate s) (const i64 0))))
+
+  ; ---- Native pure-AnLang JSON DOM ----
+  ; Handle layout: node vec header (12 u32):
+  ;   0 magic, 1 sh_lo, 2 sh_hi, 3 source_len, 4 root_idx, 5 node_count,
+  ;   6 pin_lo (also tmp string off during decode), 7 pin_hi (tmp string len),
+  ;   8 cache_lo, 9 cache_hi, 10 path_cache_lo, 11 path_cache_hi
+  ; Nodes start at index 12, stride 4:
+  ;   kf (kind | neg<<4), key_off, a, b
+  ;   kinds: 1 null, 2 bool, 3 int, 4 real, 5 string, 6 array, 7 object
+  ;   scalar: a/b hold payload (int lo/hi, string/real off/len, bool)
+  ;   container after close: a = next_sibling, b = child_count; first child = idx+1
+  ;   container while open: a = parent_node | (parent_kind<<31), b = parent_child_count
+  ;   source vec: u32-per-byte storage for decoded escaped strings/keys only.
+
+  (fn push_u8_native
+    (params (sh i64) (v u32)) (ret unit) (effects alloc)
+    (let r (vec.push_u32 sh v))
+    (drop r)
+    (return (const unit)))
+
+  (fn err_u
+    (params (pos u64)) (ret i64) (effects alloc)
+    (return (sub (const i64 0) (add (cast wrap i64 pos) (const i64 1)))))
+
+  (fn skip_ws_u
+    (inline)
+    (params (s string) (pos u64) (slen u64)) (ret u64) (effects alloc)
+    (let i pos)
+    (let c (const u8 0))
+    (while (and (lt i slen) (le (str.byte_at s i) (const u8 32))) (do
+      (set c (str.byte_at s i))
+      (if (or (eq c (const u8 32)) (or (eq c (const u8 10)) (or (eq c (const u8 13)) (eq c (const u8 9)))))
+        (do (set i (add i (const u64 1))))
+        (do (break)))))
+    (return i))
+
+  (fn skip_ws_native
+    (params (s string) (pos i64) (n i64)) (ret i64) (effects alloc)
+    (return (cast wrap i64 (call skip_ws_u s (cast wrap u64 pos) (str.len s)))))
+
+  (fn utf8_len_native
+    (params (s string) (pos u64) (n u64)) (ret u64) (effects alloc)
+    (let b0 (str.byte_at s pos))
+    (if (lt b0 (const u8 128)) (do (return (const u64 1))) (do))
+    (let need (const u64 0))
+    (let min1 (const u8 128))
+    (let max1 (const u8 191))
+    (if (and (ge b0 (const u8 194)) (le b0 (const u8 223))) (do (set need (const u64 2))) (do))
+    (if (eq b0 (const u8 224)) (do (set need (const u64 3)) (set min1 (const u8 160))) (do))
+    (if (and (ge b0 (const u8 225)) (le b0 (const u8 236))) (do (set need (const u64 3))) (do))
+    (if (eq b0 (const u8 237)) (do (set need (const u64 3)) (set max1 (const u8 159))) (do))
+    (if (and (ge b0 (const u8 238)) (le b0 (const u8 239))) (do (set need (const u64 3))) (do))
+    (if (eq b0 (const u8 240)) (do (set need (const u64 4)) (set min1 (const u8 144))) (do))
+    (if (and (ge b0 (const u8 241)) (le b0 (const u8 243))) (do (set need (const u64 4))) (do))
+    (if (eq b0 (const u8 244)) (do (set need (const u64 4)) (set max1 (const u8 143))) (do))
+    (if (eq need (const u64 0)) (do (return (const u64 0))) (do))
+    (if (gt (add pos need) n) (do (return (const u64 0))) (do))
+    (let b1 (str.byte_at s (add pos (const u64 1))))
+    (if (or (lt b1 min1) (gt b1 max1)) (do (return (const u64 0))) (do))
+    (if (ge need (const u64 3)) (do
+      (let b2 (str.byte_at s (add pos (const u64 2))))
+      (if (or (lt b2 (const u8 128)) (gt b2 (const u8 191)))
+        (do (return (const u64 0))) (do))) (do))
+    (if (eq need (const u64 4)) (do
+      (let b3 (str.byte_at s (add pos (const u64 3))))
+      (if (or (lt b3 (const u8 128)) (gt b3 (const u8 191)))
+        (do (return (const u64 0))) (do))) (do))
+    (return need))
+
+  (fn decode_unicode_native
+    (params (s string) (sh i64) (pos i64) (n i64)) (ret i64) (effects alloc)
+    (let cu (call json_read_hex4 s (cast wrap u64 (add pos (const i64 2)))))
+    (if (lt cu (const i64 0)) (do (return (call err_at (add pos (const i64 1))))) (do))
+    (let cp (const u32 0))
+    (let next (add pos (const i64 6)))
+    (if (and (ge cu (const i64 55296)) (le cu (const i64 56319))) (do
+      (if (gt (add pos (const i64 12)) n) (do (return (call err_at pos))) (do))
+      (if (or (ne (str.byte_at s (cast wrap u64 (add pos (const i64 6)))) (const u8 92))
+              (ne (str.byte_at s (cast wrap u64 (add pos (const i64 7)))) (const u8 117)))
+        (do (return (call err_at (add pos (const i64 6))))) (do))
+      (let lo (call json_read_hex4 s (cast wrap u64 (add pos (const i64 8)))))
+      (if (or (lt lo (const i64 56320)) (gt lo (const i64 57343)))
+        (do (return (call err_at (add pos (const i64 8))))) (do))
+      (set cp (cast wrap u32 (add (const u64 65536)
+        (add (shl (cast wrap u64 (sub cu (const i64 55296))) (const u64 10))
+             (cast wrap u64 (sub lo (const i64 56320)))))))
+      (set next (add pos (const i64 12)))) (do
+      (if (and (ge cu (const i64 56320)) (le cu (const i64 57343)))
+        (do (return (call err_at pos))) (do))
+      (set cp (cast wrap u32 cu))))
+    (let ok (call json_emit_utf8 sh cp))
+    (drop ok)
+    (return next))
+
+  (fn decode_escape_native
+    (params (s string) (sh i64) (pos i64) (n i64)) (ret i64) (effects alloc)
+    (if (ge (add pos (const i64 1)) n) (do (return (call err_at pos))) (do))
+    (let e (str.byte_at s (cast wrap u64 (add pos (const i64 1)))))
+    (if (eq e (const u8 34)) (do (call push_u8_native sh (const u32 34)) (return (add pos (const i64 2)))) (do))
+    (if (eq e (const u8 92)) (do (call push_u8_native sh (const u32 92)) (return (add pos (const i64 2)))) (do))
+    (if (eq e (const u8 47)) (do (call push_u8_native sh (const u32 47)) (return (add pos (const i64 2)))) (do))
+    (if (eq e (const u8 98)) (do (call push_u8_native sh (const u32 8)) (return (add pos (const i64 2)))) (do))
+    (if (eq e (const u8 102)) (do (call push_u8_native sh (const u32 12)) (return (add pos (const i64 2)))) (do))
+    (if (eq e (const u8 110)) (do (call push_u8_native sh (const u32 10)) (return (add pos (const i64 2)))) (do))
+    (if (eq e (const u8 114)) (do (call push_u8_native sh (const u32 13)) (return (add pos (const i64 2)))) (do))
+    (if (eq e (const u8 116)) (do (call push_u8_native sh (const u32 9)) (return (add pos (const i64 2)))) (do))
+    (if (eq e (const u8 117))
+      (do (return (call decode_unicode_native s sh pos n)))
+      (do))
+    (return (call err_at (add pos (const i64 1)))))
+
+  (fn copy_utf8_to_vec
+    (params (s string) (sh i64) (pos i64) (ul u64)) (ret unit) (effects alloc)
+    (let k (const u64 0))
+    (while (lt k ul) (do
+      (call push_u8_native sh (cast wrap u32 (str.byte_at s (cast wrap u64 (add pos (cast wrap i64 k))))))
+      (set k (add k (const u64 1)))))
+    (return (const unit)))
+
+  (fn decode_string_native
+    (params (s string) (nh i64) (start i64) (esc i64) (n i64)) (ret i64) (effects alloc)
+    (let shlo (vec.get_u32 nh (const u64 1) (const u32 0)))
+    (let shhi (vec.get_u32 nh (const u64 2) (const u32 0)))
+    (let sh (cast wrap i64 (bor (cast wrap u64 shlo) (shl (cast wrap u64 shhi) (const u64 32)))))
+    (if (le sh (const i64 0)) (do
+      (set sh (vec.new_u32 (const u64 64)))
+      (let s1 (vec.set_u32 nh (const u64 1) (cast wrap u32 sh)))
+      (let s2 (vec.set_u32 nh (const u64 2) (cast wrap u32 (shr (cast wrap u64 sh) (const u64 32)))))
+      (drop s1) (drop s2)) (do))
+    (let pbase (cast wrap i64 (vec.len_u32 sh)))
+    (let rp1 (vec.push_u32 sh (const u32 0)))
+    (let rp2 (vec.push_u32 sh (const u32 0)))
+    (let rp3 (vec.push_u32 sh (const u32 0)))
+    (let rp4 (vec.push_u32 sh (const u32 0)))
+    (drop rp1) (drop rp2) (drop rp3) (drop rp4)
+    (let soff (add pbase (const i64 4)))
+    (let off (cast wrap i64 (bor (const u32 2147483648) (cast wrap u32 soff))))
+    (if (gt esc start) (do
+      (let okp (vec.append_str_u32 sh (str.slice s (cast wrap u64 start) (cast wrap u64 (sub esc start)))))
+      (if (not okp) (do (return (call err_at esc))) (do))) (do))
+    (let i esc)
+    (let b (const u8 0))
+    (let next (const i64 0))
+    (let ul (const u64 0))
+    (let okt (const bool true))
+    (while (lt i n) (do
+      (set b (str.byte_at s (cast wrap u64 i)))
+      (if (eq b (const u8 34)) (do
+        (let outlen (sub (cast wrap i64 (vec.len_u32 sh)) soff))
+        (set okt (vec.set_u32 nh (const u64 6) (cast wrap u32 off)))
+        (set okt (vec.set_u32 nh (const u64 7) (cast wrap u32 outlen)))
+        (set okt (vec.set_u32 sh (cast wrap u64 pbase) (cast wrap u32 outlen)))
+        (drop okt)
+        (return (add i (const i64 1)))) (do))
+      (if (lt b (const u8 32)) (do (return (call err_at i))) (do))
+      (if (eq b (const u8 92)) (do
+        (set next (call decode_escape_native s sh i n))
+        (if (lt next (const i64 0)) (do (return next)) (do))
+        (set i next)) (do
+        (if (ge b (const u8 128)) (do
+          (set ul (call utf8_len_native s (cast wrap u64 i) (cast wrap u64 n)))
+          (if (eq ul (const u64 0)) (do (return (call err_at i))) (do))
+          (call copy_utf8_to_vec s sh i ul)
+          (set i (add i (cast wrap i64 ul)))) (do
+          (call push_u8_native sh (cast wrap u32 b))
+          (set i (add i (const i64 1)))))))))
+    (return (call err_at n)))
+
+  (fn scan_string_native
+    (inline)
+    (params (s string) (nh i64) (pos u64) (slen u64)) (ret i64) (effects alloc)
+    (let start (add pos (const u64 1)))
+    (let r (str.find_special s start (const u32 34) (const u32 92) (const u32 32) (const u32 127)))
+    (if (ge r slen) (do (return (call err_u slen))) (do))
+    (let c (str.byte_at s r))
+    (if (eq c (const u8 34))
+      (do (return (cast wrap i64 (add r (const u64 1)))))
+      (do))
+    (return (call scan_string_complex_native s nh (cast wrap i64 start) (cast wrap i64 r) (cast wrap i64 slen))))
+
+  (fn scan_string_complex_native
+    (params (s string) (nh i64) (st0 i64) (i0 i64) (n i64)) (ret i64) (effects alloc)
+    (let i i0)
+    (let start st0)
+    (let c (const u8 0))
+    (let mask (const u32 0))
+    (let bit (const u64 0))
+    (let ul (const u64 0))
+    (let block (simd.splat_u8 (const u32 0)))
+    (let hit (simd.splat_u8 (const u32 0)))
+    (let vq (simd.splat_u8 (const u32 34)))
+    (let vb (simd.splat_u8 (const u32 92)))
+    (let vc (simd.splat_u8 (const u32 32)))
+    (let vh (simd.splat_u8 (const u32 127)))
+    (while (lt i n) (do
+      (if (le (add i (const i64 16)) n) (do
+        (set block (simd.load_str16 s (cast wrap u64 i)))
+        (set hit (simd.or (simd.or (simd.eq block vq) (simd.eq block vb))
+                          (simd.or (simd.lt block vc) (simd.gt block vh))))
+        (set mask (simd.movemask hit))
+        (if (eq mask (const u32 0))
+          (do (set i (add i (const i64 16))) (continue))
+          (do
+            (set bit (cast wrap u64 (bit.ctz_u32 mask)))
+            (set i (add i (cast wrap i64 bit)))))) (do))
+      (set c (str.byte_at s (cast wrap u64 i)))
+      (if (eq c (const u8 34)) (do (return (add i (const i64 1)))) (do))
+      (if (eq c (const u8 92)) (do
+        (let r (call decode_string_native s nh start i n))
+        (if (lt r (const i64 0)) (do (return r)) (do))
+        (return (bor r (const i64 4294967296)))) (do))
+      (if (lt c (const u8 32)) (do (return (call err_at i))) (do))
+      (if (ge c (const u8 128)) (do
+        (set ul (call utf8_len_native s (cast wrap u64 i) (cast wrap u64 n)))
+        (if (eq ul (const u64 0)) (do (return (call err_at i))) (do))
+        (set i (add i (cast wrap i64 ul)))) (do
+        (set i (add i (const i64 1)))))))
+    (return (call err_at n)))
+
+  (fn set_cell
+    (inline)
+    (params (nh i64) (idx u64) (val u32)) (ret unit) (effects alloc)
+    (let rok (vec.set_u32 nh idx val))
+    (drop rok)
+    (return (const unit)))
+
+  (fn set2_cell
+    (inline)
+    (params (nh i64) (idx u64) (a u32) (b u32)) (ret unit) (effects alloc)
+    (let rok (vec.set_u32_2 nh idx a b))
+    (drop rok)
+    (return (const unit)))
+
+  (fn push_node4
+    (inline)
+    (params (nh i64) (kf u32) (koff u32) (a u32) (b u32)) (ret unit) (effects alloc)
+    (let rok (vec.append_u32_4 nh kf koff a b))
+    (drop rok)
+    (return (const unit)))
+
+  (fn is_nan_native
+    (params (x f64)) (ret bool) (effects alloc)
+    (return (not (or (eq x x) (ne x x)))))
+
+  (fn may_overflow_real_native
+    (params (s string) (start i64) (end i64)) (ret bool) (effects alloc)
+    (let i start)
+    (let c (const u8 0))
+    (let int_total (const i64 0))
+    (let lead (const i64 0))
+    (let int_found (const bool false))
+    (let found (const bool false))
+    (let ebase (const i64 0))
+    (let m (const i64 0))
+    (let ex (const i64 0))
+    (let exneg (const bool false))
+    (let d (const u64 0))
+    (let e10 (const i64 0))
+    (if (and (lt i end) (eq (str.byte_at s (cast wrap u64 i)) (const u8 45)))
+      (do (set i (add i (const i64 1)))) (do))
+    (while (lt i end) (do
+      (set c (str.byte_at s (cast wrap u64 i)))
+      (if (or (lt c (const u8 48)) (gt c (const u8 57))) (do (break)) (do))
+      (set int_total (add int_total (const i64 1)))
+      (if (not int_found)
+        (do
+          (if (eq c (const u8 48))
+            (do (set lead (add lead (const i64 1))))
+            (do (set int_found (const bool true)) (set found (const bool true)))))
+        (do))
+      (set i (add i (const i64 1)))))
+    (if int_found (do
+      (set ebase (sub (sub int_total lead) (const i64 1)))) (do))
+    (if (and (lt i end) (eq (str.byte_at s (cast wrap u64 i)) (const u8 46))) (do
+      (set i (add i (const i64 1)))
+      (set m (const i64 0))
+      (while (lt i end) (do
+        (set c (str.byte_at s (cast wrap u64 i)))
+        (if (or (lt c (const u8 48)) (gt c (const u8 57))) (do (break)) (do))
+        (set m (add m (const i64 1)))
+        (if (and (not found) (ne c (const u8 48))) (do
+          (set found (const bool true))
+          (set ebase (sub (const i64 0) m))) (do))
+        (set i (add i (const i64 1)))))) (do))
+    (if (not found) (do (return (const bool false))) (do))
+    (if (and (lt i end) (or (eq (str.byte_at s (cast wrap u64 i)) (const u8 101))
+                            (eq (str.byte_at s (cast wrap u64 i)) (const u8 69)))) (do
+      (set i (add i (const i64 1)))
+      (if (and (lt i end) (or (eq (str.byte_at s (cast wrap u64 i)) (const u8 43))
+                              (eq (str.byte_at s (cast wrap u64 i)) (const u8 45)))) (do
+        (set exneg (eq (str.byte_at s (cast wrap u64 i)) (const u8 45)))
+        (set i (add i (const i64 1)))) (do))
+      (while (lt i end) (do
+        (set c (str.byte_at s (cast wrap u64 i)))
+        (if (or (lt c (const u8 48)) (gt c (const u8 57))) (do (break)) (do))
+        (set d (cast wrap u64 (sub c (const u8 48))))
+        (if (lt ex (const i64 100000)) (do
+          (set ex (add (mul ex (const i64 10)) (cast wrap i64 d)))
+          (if (gt ex (const i64 100000)) (do (set ex (const i64 100000))) (do)))
+          (do))
+        (set i (add i (const i64 1)))))) (do))
+    (if exneg
+      (do (set e10 (sub ebase ex)))
+      (do (set e10 (add ebase ex))))
+    (return (ge e10 (const i64 308))))
+
+  (fn twenty_fits_u64
+    (params (s string) (start i64)) (ret bool) (effects alloc)
+    (let k (const i64 0))
+    (let a (const u8 0))
+    (let b (const u8 0))
+    (let cmp (const i64 0))
+    (while (lt k (const i64 20)) (do
+      (set a (str.byte_at s (cast wrap u64 (add start k))))
+      (set b (str.byte_at "18446744073709551615" (cast wrap u64 k)))
+      (if (lt a b) (do (set cmp (const i64 -1)) (break)) (do))
+      (if (gt a b) (do (set cmp (const i64 1)) (break)) (do))
+      (set k (add k (const i64 1)))))
+    (return (le cmp (const i64 0))))
+
+  (fn parse_number_node
+    (inline)
+    (params (s string) (nh i64) (pos u64) (slen u64) (c0 u8) (koff u32))
+    (ret i64) (effects alloc)
+    (let i pos)
+    (let c c0)
+    (let d (const u64 0))
+    (let mag (const u64 0))
+    (if (eq c (const u8 45))
+      (do (return (call parse_number_slow s nh (cast wrap i64 pos) (cast wrap i64 slen) koff))) (do))
+    (if (eq c (const u8 48))
+      (do
+        (set i (add i (const u64 1)))
+        (if (lt i slen)
+          (do
+            (set c (str.byte_at s i))
+            (if (and (ge c (const u8 48)) (le c (const u8 57)))
+              (do (return (call parse_number_slow s nh (cast wrap i64 pos) (cast wrap i64 slen) koff)))
+              (do)))
+          (do (set c (const u8 48)))))
+      (do
+        (set mag (cast wrap u64 (sub c (const u8 48))))
+        (set i (add i (const u64 1)))
+        (if (lt i slen)
+          (do
+            (set c (str.byte_at s i))
+            (if (and (ge c (const u8 48)) (le c (const u8 57)))
+              (do
+                (set d (cast wrap u64 (sub c (const u8 48))))
+                (set mag (add (mul mag (const u64 10)) d))
+                (set i (add i (const u64 1)))
+                (if (lt i slen)
+                  (do
+                    (set c (str.byte_at s i))
+                    (if (and (ge c (const u8 48)) (le c (const u8 57)))
+                      (do
+                        (set d (cast wrap u64 (sub c (const u8 48))))
+                        (set mag (add (mul mag (const u64 10)) d))
+                        (set i (add i (const u64 1)))
+                        (while (lt i slen)
+                          (do
+                            (set c (str.byte_at s i))
+                            (if (or (lt c (const u8 48)) (gt c (const u8 57)))
+                              (do (break))
+                              (do))
+                            (set d (cast wrap u64 (sub c (const u8 48))))
+                            (set mag (add (mul mag (const u64 10)) d))
+                            (set i (add i (const u64 1))))))
+                      (do)))
+                  (do)))
+              (do)))
+          (do))))
+
+    (if (eq c (const u8 46)) (do
+      (set i (add i (const u64 1)))
+      (if (ge i slen) (do (return (call err_u i))) (do))
+      (set c (str.byte_at s i))
+      (if (or (lt c (const u8 48)) (gt c (const u8 57)))
+        (do (return (call err_u i))) (do))
+      (set i (add i (const u64 1)))
+      (while (lt i slen) (do
+        (set c (str.byte_at s i))
+        (if (or (lt c (const u8 48)) (gt c (const u8 57))) (do (break)) (do))
+        (set i (add i (const u64 1)))))
+      (if (eq (band c (const u8 223)) (const u8 69))
+        (do (return (call parse_number_slow s nh (cast wrap i64 pos) (cast wrap i64 slen) koff)))
+        (do))
+      (if (gt (sub i pos) (const u64 308))
+        (do (return (call parse_number_slow s nh (cast wrap i64 pos) (cast wrap i64 slen) koff)))
+        (do))
+      (call push_node4 nh (const u32 4) koff
+            (cast wrap u32 pos) (cast wrap u32 (sub i pos)))
+      (return (cast wrap i64 i))) (do))
+    (if (eq (band c (const u8 223)) (const u8 69))
+      (do (return (call parse_number_slow s nh (cast wrap i64 pos) (cast wrap i64 slen) koff)))
+      (do))
+    (if (ge (sub i pos) (const u64 20)) (do
+      (if (or (gt (sub i pos) (const u64 20))
+              (not (call twenty_fits_u64 s (cast wrap i64 pos))))
+        (do (return (call parse_number_slow s nh (cast wrap i64 pos) (cast wrap i64 slen) koff)))
+        (do))) (do))
+    (call push_node4 nh (const u32 3) koff
+          (cast wrap u32 mag) (cast wrap u32 (shr mag (const u64 32))))
+    (return (cast wrap i64 i)))
+
+  (fn parse_number_slow
+    (params (s string) (nh i64) (pos i64) (n i64) (koff u32))
+    (ret i64) (effects alloc)
+    (let start pos)
+    (let i pos)
+    (let c (const u8 0))
+    (let d (const u64 0))
+    (let mag (const u64 0))
+    (let nd (const i64 0))
+    (let neg (const bool false))
+    (let isreal (const bool false))
+    (let hasexp (const bool false))
+    (if (and (lt i n) (eq (str.byte_at s (cast wrap u64 i)) (const u8 45)))
+      (do (set neg (const bool true)) (set i (add i (const i64 1)))) (do))
+    (if (ge i n) (do (return (call err_at i))) (do))
+    (set c (str.byte_at s (cast wrap u64 i)))
+    (if (or (lt c (const u8 48)) (gt c (const u8 57)))
+      (do (return (call err_at i))) (do))
+    (if (eq c (const u8 48)) (do
+      (set nd (const i64 1))
+      (set i (add i (const i64 1)))
+      (if (and (lt i n) (call is_digit (str.byte_at s (cast wrap u64 i))))
+        (do (return (call err_at i))) (do))) (do
+      (while (lt i n) (do
+        (set c (str.byte_at s (cast wrap u64 i)))
+        (if (or (lt c (const u8 48)) (gt c (const u8 57))) (do (break)) (do))
+        (set d (cast wrap u64 (sub c (const u8 48))))
+        (set mag (add (mul mag (const u64 10)) d))
+        (set nd (add nd (const i64 1)))
+        (set i (add i (const i64 1)))))))
+    (if (and (lt i n) (eq (str.byte_at s (cast wrap u64 i)) (const u8 46))) (do
+      (set isreal (const bool true))
+      (set i (add i (const i64 1)))
+      (if (ge i n) (do (return (call err_at i))) (do))
+      (set c (str.byte_at s (cast wrap u64 i)))
+      (if (or (lt c (const u8 48)) (gt c (const u8 57)))
+        (do (return (call err_at i))) (do))
+      (set i (add i (const i64 1)))
+      (while (lt i n) (do
+        (set c (str.byte_at s (cast wrap u64 i)))
+        (if (or (lt c (const u8 48)) (gt c (const u8 57))) (do (break)) (do))
+        (set i (add i (const i64 1)))))) (do))
+    (if (and (lt i n) (or (eq (str.byte_at s (cast wrap u64 i)) (const u8 101))
+                          (eq (str.byte_at s (cast wrap u64 i)) (const u8 69)))) (do
+      (set isreal (const bool true))
+      (set hasexp (const bool true))
+      (set i (add i (const i64 1)))
+      (if (and (lt i n) (or (eq (str.byte_at s (cast wrap u64 i)) (const u8 43))
+                            (eq (str.byte_at s (cast wrap u64 i)) (const u8 45))))
+        (do (set i (add i (const i64 1)))) (do))
+      (if (ge i n) (do (return (call err_at i))) (do))
+      (set c (str.byte_at s (cast wrap u64 i)))
+      (if (or (lt c (const u8 48)) (gt c (const u8 57)))
+        (do (return (call err_at i))) (do))
+      (set i (add i (const i64 1)))
+      (while (lt i n) (do
+        (set c (str.byte_at s (cast wrap u64 i)))
+        (if (or (lt c (const u8 48)) (gt c (const u8 57))) (do (break)) (do))
+        (set i (add i (const i64 1)))))) (do))
+    (if (not isreal)
+      (do
+        (if (eq nd (const i64 19))
+          (do
+            (if (and neg (gt mag (const u64 9223372036854775808)))
+              (do (set isreal (const bool true)))
+              (do)))
+          (do))
+        (if (eq nd (const i64 20))
+          (do
+            (if neg
+              (do (set isreal (const bool true)))
+              (do
+                (if (not (call twenty_fits_u64 s (add start (if neg (const i64 1) (const i64 0)))))
+                  (do (set isreal (const bool true)))
+                  (do)))))
+          (do))
+        (if (gt nd (const i64 20))
+          (do (set isreal (const bool true)))
+          (do)))
+      (do))
+    (if isreal (do
+      (if (or hasexp (gt (sub i start) (const i64 308))) (do
+        (if (call may_overflow_real_native s start i) (do
+          (let tok (str.slice s (cast wrap u64 start) (cast wrap u64 (sub i start))))
+          (let nanv (fdiv (const f64 0.0) (const f64 0.0)))
+          (let dv (str.parse_f64_or tok nanv))
+          (if (call is_nan_native dv) (do (return (call err_at start))) (do))) (do))) (do))
+      (call push_node4 nh (const u32 4) koff
+            (cast wrap u32 start) (cast wrap u32 (sub i start)))
+      (return i)) (do))
+    (let bits (const u64 0))
+    (let nflag (const u32 0))
+    (if neg (do
+      (set bits (sub (const u64 0) mag))
+      (if (ne mag (const u64 0)) (do (set nflag (const u32 16))) (do))) (do
+      (set bits mag)))
+    (call push_node4 nh (bor (const u32 3) nflag) koff
+          (cast wrap u32 bits) (cast wrap u32 (shr bits (const u64 32))))
+    (return i))
+
+  (fn parse_string_node_native
+    (inline)
+    (params (s string) (nh i64) (pos u64) (slen u64) (koff u32))
+    (ret i64) (effects alloc)
+    (let start (add pos (const u64 1)))
+    (let r (str.find_special s start (const u32 34) (const u32 92) (const u32 32) (const u32 127)))
+    (let c1 (str.byte_at s r))
+    (if (eq c1 (const u8 34)) (do
+      (call push_node4 nh (const u32 5) koff (cast wrap u32 start) (cast wrap u32 (sub r start)))
+      (return (cast wrap i64 (add r (const u64 1))))) (do))
+    (let raw (call scan_string_complex_native s nh (cast wrap i64 start) (cast wrap i64 r) (cast wrap i64 slen)))
+    (if (lt raw (const i64 0)) (do (return (const i64 -1))) (do))
+    (if (ne (band raw (const i64 4294967296)) (const i64 0)) (do
+      (let off (vec.get_u32 nh (const u64 6) (const u32 0)))
+      (let len (vec.get_u32 nh (const u64 7) (const u32 0)))
+      (call push_node4 nh (const u32 5) koff off len)
+      (return (band raw (const i64 4294967295)))) (do))
+    (let nextp (band raw (const i64 4294967295)))
+    (call push_node4 nh (const u32 5) koff (cast wrap u32 start)
+          (cast wrap u32 (sub (cast wrap u64 nextp) (add start (const u64 1)))))
+    (return nextp))
+
+  (fn parse_scalar_native
+    (inline)
+    (params (s string) (nh i64) (pos u64) (slen u64) (c u8) (koff u32))
+    (ret i64) (effects alloc)
+    (if (eq c (const u8 34)) (do
+      (return (call parse_string_node_native s nh pos slen koff))) (do))
+    (if (or (eq c (const u8 45)) (and (ge c (const u8 48)) (le c (const u8 57)))) (do
+      (return (call parse_number_node s nh pos slen c koff))) (do))
+    (if (eq c (const u8 116)) (do
+      (if (eq (str.load_u32_le s pos) (const u32 1702195828))
+        (do (call push_node4 nh (const u32 2) koff (const u32 1) (const u32 0))
+            (return (cast wrap i64 (add pos (const u64 4)))))
+        (do (return (call err_u pos))))) (do))
+    (if (eq c (const u8 102)) (do
+      (if (eq (band (str.load_u64_le s pos) (const u64 1099511627775)) (const u64 435728179558))
+        (do (call push_node4 nh (const u32 2) koff (const u32 0) (const u32 0))
+            (return (cast wrap i64 (add pos (const u64 5)))))
+        (do))
+      (if (and (le (add pos (const u64 5)) slen)
+               (and (eq (str.byte_at s (add pos (const u64 1))) (const u8 97))
+                    (and (eq (str.byte_at s (add pos (const u64 2))) (const u8 108))
+                         (and (eq (str.byte_at s (add pos (const u64 3))) (const u8 115))
+                              (eq (str.byte_at s (add pos (const u64 4))) (const u8 101))))))
+        (do (call push_node4 nh (const u32 2) koff (const u32 0) (const u32 0))
+            (return (cast wrap i64 (add pos (const u64 5)))))
+        (do (return (call err_u pos))))) (do))
+    (if (eq c (const u8 110)) (do
+      (if (eq (str.load_u32_le s pos) (const u32 1819047278))
+        (do (call push_node4 nh (const u32 1) koff (const u32 0) (const u32 0))
+            (return (cast wrap i64 (add pos (const u64 4)))))
+        (do (return (call err_u pos))))) (do))
+    (return (call err_u pos)))
+
+  (fn node_total
+    (inline)
+    (params (nh i64)) (ret i64) (effects alloc)
+    (return (cast wrap i64 (sub (shr (vec.len_u32 nh) (const u64 2)) (const u64 3)))))
+
+  (fn parse_scalar_root_native
+    (params (s string) (nh i64) (pos u64) (slen u64) (c u8)) (ret i64) (effects alloc)
+    (return (call parse_scalar_native s nh pos slen c (const u32 0))))
+
+  (fn parse_doc_native
+    (params (s string) (nh i64)) (ret i64) (effects alloc)
+    (let slen (str.len s))
+    (if (gt slen (const u64 2147483000))
+      (do (return (call err_u (const u64 0))))
+      (do))
+    (let pos (call skip_ws_u s (const u64 0) slen))
+    (if (ge pos slen) (do (return (call err_u pos))) (do))
+    (let c0 (str.byte_at s pos))
+    (if (not (or (eq c0 (const u8 123)) (eq c0 (const u8 91)))) (do
+      (let rr (call parse_scalar_root_native s nh pos slen c0))
+      (if (lt rr (const i64 0)) (do (return rr)) (do))
+      (call set_cell nh (const u64 5) (cast wrap u32 (call node_total nh)))
+      (return rr)) (do))
+    (let rootobj (if (eq c0 (const u8 123)) (const u32 1) (const u32 0)))
+    (let rootkind (if (eq c0 (const u8 123)) (const u32 7) (const u32 6)))
+    (call push_node4 nh rootkind (const u32 0) (const u32 4294967295) (const u32 0))
+    (let cur_node (cast wrap i64 (bor (bor (const u64 0) (shl (cast wrap u64 rootobj) (const u64 31))) (const u64 9223372036854775808))))
+    (let cur_obj rootobj)
+    (let cur_count (const u64 0))
+    (let mode (const u32 1))
+    (let pkey_off (const u32 0))
+    (let c (const u8 0))
+    (let res (const i64 0))
+    (set pos (add pos (const u64 1)))
+    (while (const bool true) (do
+      (set c (str.byte_at s pos))
+      (if (le c (const u8 32))
+        (do
+          (set pos (call skip_ws_u s pos slen))
+          (if (ge pos slen) (do (return (call err_u pos))) (do))
+          (set c (str.byte_at s pos)))
+        (do))
+      (let need_item (const bool false))
+      (let do_close (const bool false))
+      (set need_item (const bool false))
+      (set do_close (const bool false))
+      (if (eq mode (const u32 0))
+        (do
+          (if (if (eq cur_obj (const u32 0))
+                (eq c (const u8 93))
+                (eq c (const u8 125)))
+            (do (set do_close (const bool true)))
+            (do
+              (if (ne c (const u8 44)) (do (return (call err_u pos))) (do))
+              (set pos (add pos (const u64 1)))
+              (set c (str.byte_at s pos))
+              (if (le c (const u8 32))
+                (do
+                  (set pos (call skip_ws_u s pos slen))
+                  (if (ge pos slen) (do (return (call err_u pos))) (do))
+                  (set c (str.byte_at s pos)))
+                (do))
+              (set need_item (const bool true)))))
+        (do
+          (if (and (eq mode (const u32 1))
+                   (if (eq cur_obj (const u32 0))
+                     (eq c (const u8 93))
+                     (eq c (const u8 125))))
+            (do (set do_close (const bool true)))
+            (do (set need_item (const bool true))))))
+      (if do_close
+        (do
+          (let ridx (add (const i64 14) (mul (cast wrap i64 (band (cast wrap u64 cur_node) (const u64 2147483647))) (const i64 4))))
+          (let ntotal (call node_total nh))
+          (let pr (vec.replace_u32_2 nh (cast wrap u64 ridx) (cast wrap u32 ntotal) (cast wrap u32 cur_count)))
+          (let packed (cast wrap u32 (band (cast wrap u64 pr) (const u64 4294967295))))
+          (set pos (add pos (const u64 1)))
+          (if (eq packed (const u32 4294967295)) (do (break)) (do))
+          (set cur_obj (if (ne (band packed (const u32 2147483648)) (const u32 0)) (const u32 1) (const u32 0)))
+          (set cur_node (cast wrap i64 (bor (cast wrap u64 packed) (const u64 9223372036854775808))))
+          (set cur_count (cast wrap u64 (shr (cast wrap u64 pr) (const u64 32))))
+          (set mode (const u32 0))
+          (continue))
+        (do))
+      (if need_item
+        (do
+          (if (eq cur_obj (const u32 1))
+            (do
+              (if (ne c (const u8 34)) (do (return (call err_u pos))) (do))
+              (let kstart (add pos (const u64 1)))
+              (let kr (str.find_special s kstart (const u32 34) (const u32 92) (const u32 32) (const u32 127)))
+              (let kc (str.byte_at s kr))
+              (if (eq kc (const u8 34)) (do
+                (set pkey_off (cast wrap u32 kstart))
+                (set pos (add kr (const u64 1)))) (do
+                (let kraw (call scan_string_complex_native s nh (cast wrap i64 kstart) (cast wrap i64 kr) (cast wrap i64 slen)))
+                (if (lt kraw (const i64 0)) (do (return (const i64 -1))) (do))
+                (if (ne (band kraw (const i64 4294967296)) (const i64 0)) (do
+                  (set pkey_off (vec.get_u32 nh (const u64 6) (const u32 0)))
+                  (set pos (cast wrap u64 (band kraw (const i64 4294967295))))) (do
+                  (set pkey_off (cast wrap u32 kstart))
+                  (set pos (cast wrap u64 (band kraw (const i64 4294967295))))))))
+              (set c (str.byte_at s pos))
+              (if (ne c (const u8 58)) (do
+                (if (le c (const u8 32))
+                  (do
+                    (set pos (call skip_ws_u s pos slen))
+                    (if (ge pos slen) (do (return (call err_u pos))) (do))
+                    (set c (str.byte_at s pos)))
+                  (do))
+                (if (ne c (const u8 58))
+                  (do (return (call err_u pos)))
+                  (do)))
+                (do))
+              (set pos (add pos (const u64 1)))
+              (set c (str.byte_at s pos))
+              (if (le c (const u8 32))
+                (do
+                  (set pos (call skip_ws_u s pos slen))
+                  (if (ge pos slen) (do (return (call err_u pos))) (do))
+                  (set c (str.byte_at s pos)))
+                (do)))
+            (do))
+          (if (eq c (const u8 123))
+            (do
+              (let nidx_o (call node_total nh))
+              (set cur_count (add cur_count (const u64 1)))
+              (call push_node4 nh (const u32 7) pkey_off
+                    (band (cast wrap u32 cur_node) (const u32 4294967295))
+                    (cast wrap u32 cur_count))
+              (set cur_node (cast wrap i64 (bor (bor (cast wrap u64 nidx_o) (const u64 2147483648)) (const u64 9223372036854775808))))
+              (set cur_obj (const u32 1))
+              (set cur_count (const u64 0))
+              (set mode (const u32 1))
+              (set pkey_off (const u32 0))
+              (set pos (add pos (const u64 1)))
+              (continue))
+            (do))
+          (if (eq c (const u8 91))
+            (do
+              (let nidx_a (call node_total nh))
+              (set cur_count (add cur_count (const u64 1)))
+              (call push_node4 nh (const u32 6) pkey_off
+                    (band (cast wrap u32 cur_node) (const u32 4294967295))
+                    (cast wrap u32 cur_count))
+              (set cur_node (cast wrap i64 (bor (cast wrap u64 nidx_a) (const u64 9223372036854775808))))
+              (set cur_obj (const u32 0))
+              (set cur_count (const u64 0))
+              (set mode (const u32 1))
+              (set pkey_off (const u32 0))
+              (set pos (add pos (const u64 1)))
+              (continue))
+            (do))
+          (set res (call parse_scalar_native s nh pos slen c pkey_off))
+          (if (lt res (const i64 0)) (do (return res)) (do))
+          (set pos (cast wrap u64 res))
+          (set cur_count (add cur_count (const u64 1)))
+          (set mode (const u32 0))
+          (continue))
+        (do))))
+    (call set_cell nh (const u64 5) (cast wrap u32 (call node_total nh)))
+    (return (cast wrap i64 pos)))
+
+  (fn parse_result
+    (params (s string)) (ret doc_result) (effects alloc)
+    (let n (cast wrap i64 (str.len s)))
+    (let cap (if (le n (const i64 65536))
+                 (add (shr (mul n (const i64 13)) (const i64 5)) (const i64 64))
+                 (add (shr n (const i64 5)) (const i64 4096))))
+    (let nh (vec.new_u32 (cast wrap u64 cap)))
+    (if (le nh (const i64 0))
+      (do (return (make doc_result err (field offset (const i64 1))))) (do))
+    (let r0 (vec.append_u32_5 nh (const u32 1245990733) (const u32 0) (const u32 0) (cast wrap u32 n) (const u32 0)))
+    (let r1 (vec.append_u32_5 nh (const u32 0) (const u32 0) (const u32 0) (const u32 0) (const u32 0)))
+    (let r2 (vec.append_u32_2 nh (const u32 0) (const u32 0)))
+    (drop r0) (drop r1) (drop r2)
+    (let r (call parse_doc_native s nh))
+    (if (ge r (const i64 0)) (do
+      (let e (call skip_ws_native s r n))
+      (if (eq e n) (do
+        (let pid (str.pin s))
+        (let rp (vec.set_u32_2 nh (const u64 6) (cast wrap u32 pid) (cast wrap u32 (shr (cast wrap u64 pid) (const u64 32)))))
+        (drop rp)
+        (return (make doc_result ok (field handle nh)))) (do))) (do))
+    (let shlo_f (vec.get_u32 nh (const u64 1) (const u32 0)))
+    (let shhi_f (vec.get_u32 nh (const u64 2) (const u32 0)))
+    (let sh_f (cast wrap i64 (bor (cast wrap u64 shlo_f) (shl (cast wrap u64 shhi_f) (const u64 32)))))
+    (if (gt sh_f (const i64 0)) (do (vec.free_u32 sh_f)) (do))
+    (vec.free_u32 nh)
+    (let vo (call validate s))
+    (if (eq vo (const i64 0)) (do (set vo (const i64 1))) (do))
+    (return (make doc_result err (field offset vo))))
+
+  (fn valid_handle_native
+    (params (h i64)) (ret bool) (effects alloc)
+    (return (eq (vec.get_u32 h (const u64 0) (const u32 0)) (const u32 1245990733))))
+
+  (fn node_word
+    (inline)
+    (params (h i64) (idx i64) (w u64)) (ret u32) (effects alloc)
+    (let base (add (const i64 12) (mul idx (const i64 4))))
+    (return (vec.get_u32 h (cast wrap u64 (add base (cast wrap i64 w))) (const u32 0))))
+
+  (fn src_handle_of
+    (params (h i64)) (ret i64) (effects alloc)
+    (let lo (vec.get_u32 h (const u64 1) (const u32 0)))
+    (let hi (vec.get_u32 h (const u64 2) (const u32 0)))
+    (let v (bor (cast wrap u64 lo) (shl (cast wrap u64 hi) (const u64 32))))
+    (return (cast wrap i64 v)))
+
+  (fn source_pin_of
+    (params (h i64)) (ret i64) (effects alloc)
+    (let lo (vec.get_u32 h (const u64 6) (const u32 0)))
+    (let hi (vec.get_u32 h (const u64 7) (const u32 0)))
+    (let v (bor (cast wrap u64 lo) (shl (cast wrap u64 hi) (const u64 32))))
+    (return (cast wrap i64 v)))
+
+  (fn key_matches
+    (params (src string) (sh i64) (key_off u32) (path string) (seg_start i64) (seg_len i64))
+    (ret bool) (effects alloc)
+    (if (ne (band key_off (const u32 2147483648)) (const u32 0)) (do
+      (let base (band key_off (const u32 2147483647)))
+      (let klen (vec.get_u32 sh (cast wrap u64 (sub (cast wrap i64 base) (const i64 4))) (const u32 0)))
+      (if (ne (cast wrap i64 klen) seg_len) (do (return (const bool false))) (do))
+      (let k (const i64 0))
+      (let pv (const u32 0))
+      (let kb (const u32 0))
+      (while (lt k seg_len) (do
+        (set pv (cast wrap u32 (str.byte_at path (cast wrap u64 (add seg_start k)))))
+        (set kb (vec.get_u32 sh (cast wrap u64 (add (cast wrap i64 base) k)) (const u32 0)))
+        (if (ne pv kb) (do (return (const bool false))) (do))
+        (set k (add k (const i64 1)))))
+      (return (const bool true))) (do))
+    (let ko (cast wrap i64 key_off))
+    (if (ne (str.byte_at src (cast wrap u64 (add ko seg_len))) (const u8 34))
+      (do (return (const bool false))) (do))
+    (if (and (le seg_len (const i64 8))
+             (and (le (add seg_start (const i64 8)) (cast wrap i64 (str.len path)))
+                  (le (add ko (const i64 8)) (cast wrap i64 (str.len src))))) (do
+      (let wp (str.load_u64_le path (cast wrap u64 seg_start)))
+      (let wk (str.load_u64_le src (cast wrap u64 ko)))
+      (if (eq seg_len (const i64 8))
+        (do (return (eq wp wk)))
+        (do
+          (let mask (sub (shl (const u64 1) (cast wrap u64 (mul seg_len (const i64 8)))) (const u64 1)))
+          (return (eq (band (bxor wp wk) mask) (const u64 0))))))
+      (do))
+    (if (le seg_len (const i64 8)) (do
+      (let k2 (const i64 0))
+      (while (lt k2 seg_len) (do
+        (if (ne (str.byte_at path (cast wrap u64 (add seg_start k2)))
+                (str.byte_at src (cast wrap u64 (add ko k2))))
+          (do (return (const bool false))) (do))
+        (set k2 (add k2 (const i64 1)))))
+      (return (const bool true)))
+      (do))
+    (let ps2 (str.slice path (cast wrap u64 seg_start) (cast wrap u64 seg_len)))
+    (let ks (str.slice src (cast wrap u64 ko) (cast wrap u64 seg_len)))
+    (return (str.eq ks ps2)))
+
+  (fn next_sibling
+    (inline)
+    (params (h i64) (idx i64)) (ret i64) (effects alloc)
+    (let base (add (const i64 12) (mul idx (const i64 4))))
+    (let kf (vec.get_u32 h (cast wrap u64 base) (const u32 0)))
+    (let k (band kf (const u32 7)))
+    (if (or (eq k (const u32 6)) (eq k (const u32 7)))
+      (do (return (cast wrap i64 (call node_word h idx (const u64 2))))) (do))
+    (return (add idx (const i64 1))))
+
+  (fn find_member
+    (params (h i64) (src string) (sh i64) (obj_idx i64) (path string) (seg_start i64) (seg_len i64))
+    (ret i64) (effects alloc)
+    (let cnt (cast wrap i64 (call node_word h obj_idx (const u64 3))))
+    (let child (add obj_idx (const i64 1)))
+    (let i (const i64 0))
+    (while (lt i cnt) (do
+      (if (call key_matches src sh (call node_word h child (const u64 1))
+                             path seg_start seg_len)
+        (do (return child)) (do))
+      (set child (call next_sibling h child))
+      (set i (add i (const i64 1)))))
+    (return (const i64 -1)))
+
+  (fn cache_vec_of
+    (params (h i64)) (ret i64) (effects alloc)
+    (let lo (vec.get_u32 h (const u64 8) (const u32 0)))
+    (let hi (vec.get_u32 h (const u64 9) (const u32 0)))
+    (let cv (bor (cast wrap u64 lo) (shl (cast wrap u64 hi) (const u64 32))))
+    (if (gt cv (const u64 0)) (do (return (cast wrap i64 cv))) (do))
+    (let nv (vec.new_u32 (const u64 32)))
+    (if (le nv (const i64 0)) (do (return (const i64 0))) (do))
+    (call set2_cell h (const u64 8) (cast wrap u32 nv) (cast wrap u32 (shr (cast wrap u64 nv) (const u64 32))))
+    (return nv))
+
+  (fn array_child
+    (params (h i64) (arr_idx i64) (idx u64)) (ret i64) (effects alloc)
+    (let cnt (cast wrap u64 (call node_word h arr_idx (const u64 3))))
+    (if (ge idx cnt) (do (return (const i64 -1))) (do))
+    (let cv (call cache_vec_of h))
+    (if (le cv (const i64 0)) (do (return (const i64 -1))) (do))
+    (let clen (vec.len_u32 cv))
+    (let off (const u64 0))
+    (let found (const u64 0))
+    (while (lt off clen) (do
+      (if (eq (cast wrap i64 (vec.get_u32 cv off (const u32 0))) arr_idx)
+        (do (set found (add off (const u64 2))) (break)) (do))
+      (set off (add (add off (const u64 2)) (cast wrap u64 (vec.get_u32 cv (add off (const u64 1)) (const u32 0)))))))
+    (if (ne found (const u64 0)) (do
+      (return (cast wrap i64 (vec.get_u32 cv (add found idx) (const u32 0))))) (do))
+    (let rr1 (vec.push_u32 cv (cast wrap u32 arr_idx)))
+    (let rr2 (vec.push_u32 cv (cast wrap u32 cnt)))
+    (let child (add arr_idx (const i64 1)))
+    (let i (const u64 0))
+    (while (lt i cnt) (do
+      (let rr3 (vec.push_u32 cv (cast wrap u32 child)))
+      (drop rr3)
+      (set child (call next_sibling h child))
+      (set i (add i (const u64 1)))))
+    (drop rr1) (drop rr2)
+    (return (cast wrap i64 (vec.get_u32 cv (add (add clen (const u64 2)) idx) (const u32 0)))))
+
+  (fn next_slash_or_end_native
+    (inline)
+    (params (path string) (start i64) (plen i64)) (ret i64) (effects alloc)
+    (let i start)
+    (let w (const u64 0))
+    (let y (const u64 0))
+    (let m (const u64 0))
+    (let off (const u64 0))
+    (while (le (add i (const i64 8)) plen) (do
+      (set w (str.load_u64_le path (cast wrap u64 i)))
+      (set y (bxor w (const u64 3399988123389603631)))
+      (set m (band (band (sub y (const u64 72340172838076673)) (bxor y (const u64 18446744073709551615))) (const u64 9259542123273814144)))
+      (if (ne m (const u64 0)) (do
+        (set off (shr (cast wrap u64 (bit.ctz_u64 m)) (const u64 3)))
+        (return (add i (cast wrap i64 off))))
+        (do))
+      (set i (add i (const i64 8)))))
+    (let c (const u8 0))
+    (while (lt i plen) (do
+      (set c (str.byte_at path (cast wrap u64 i)))
+      (if (eq c (const u8 47)) (do (return i)) (do))
+      (set i (add i (const i64 1)))))
+    (return plen))
+
+  (fn path_cache_slot_native
+    (inline)
+    (params (path string) (plen i64)) (ret u64) (effects alloc)
+    (let x (cast wrap u64 (str.load_u32_le path (cast wrap u64 (sub plen (const i64 4))))))
+    (return (band (add (add x (shr x (const u64 6))) (mul (cast wrap u64 plen) (const u64 5))) (const u64 7))))
+
+  (fn path_cache_get_native
+    (params (h i64) (path string) (plen i64)) (ret i64) (effects alloc)
+    (if (or (gt plen (const i64 24)) (lt plen (const i64 1)))
+      (do (return (const i64 -1))) (do))
+    (let clo (vec.get_u32 h (const u64 10) (const u32 0)))
+    (let chi (vec.get_u32 h (const u64 11) (const u32 0)))
+    (let cv (cast wrap i64 (bor (cast wrap u64 clo) (shl (cast wrap u64 chi) (const u64 32)))))
+    (if (le cv (const i64 0)) (do (return (const i64 -1))) (do))
+    (let slot (call path_cache_slot_native path plen))
+    (let base (cast wrap u64 (mul (cast wrap i64 slot) (const i64 28))))
+    (if (ne (vec.get_u32 cv base (const u32 0)) (cast wrap u32 plen))
+      (do (return (const i64 -1))) (do))
+    (let k (const i64 0))
+    (while (lt k plen) (do
+      (if (ne (str.byte_at path (cast wrap u64 k))
+              (cast wrap u8 (vec.get_u32 cv (add base (cast wrap u64 (add (const i64 3) k))) (const u32 0))))
+        (do (return (const i64 -1))) (do))
+      (set k (add k (const i64 1)))))
+    (let lo (cast wrap u64 (vec.get_u32 cv (add base (const u64 1)) (const u32 0))))
+    (let hi (cast wrap u64 (vec.get_u32 cv (add base (const u64 2)) (const u32 0))))
+    (return (cast wrap i64 (bor lo (shl hi (const u64 32))))))
+
+  (fn path_cache_put_native
+    (params (h i64) (path string) (plen i64) (node i64)) (ret unit) (effects alloc)
+    (if (or (gt plen (const i64 24)) (lt plen (const i64 1)))
+      (do (return (const unit))) (do))
+    (let clo (vec.get_u32 h (const u64 10) (const u32 0)))
+    (let chi (vec.get_u32 h (const u64 11) (const u32 0)))
+    (let cv (cast wrap i64 (bor (cast wrap u64 clo) (shl (cast wrap u64 chi) (const u64 32)))))
+    (if (le cv (const i64 0)) (do
+      (set cv (vec.new_u32 (const u64 224)))
+      (if (le cv (const i64 0)) (do (return (const unit))) (do))
+      (let sl (vec.set_len_u32 cv (const u64 224)))
+      (drop sl)
+      (let zslot (const u64 0))
+      (let zset (const bool true))
+      (while (lt zslot (const u64 8)) (do
+        (set zset (vec.set_u32 cv (mul zslot (const u64 28)) (const u32 0)))
+        (set zslot (add zslot (const u64 1)))))
+      (drop zset)
+      (let sp (vec.set_u32_2 h (const u64 10) (cast wrap u32 cv) (cast wrap u32 (shr (cast wrap u64 cv) (const u64 32)))))
+      (drop sp)) (do))
+    (let slot (call path_cache_slot_native path plen))
+    (let base (cast wrap u64 (mul (cast wrap i64 slot) (const i64 28))))
+    (let s0 (vec.set_u32 cv base (cast wrap u32 plen)))
+    (let s1 (vec.set_u32 cv (add base (const u64 1)) (cast wrap u32 (band (cast wrap u64 node) (const u64 4294967295)))))
+    (let s2 (vec.set_u32 cv (add base (const u64 2)) (cast wrap u32 (shr (cast wrap u64 node) (const u64 32)))))
+    (drop s0) (drop s1) (drop s2)
+    (let k (const i64 0))
+    (while (lt k plen) (do
+      (let sk (vec.set_u32 cv (add base (cast wrap u64 (add (const i64 3) k)))
+                    (cast wrap u32 (str.byte_at path (cast wrap u64 k)))))
+      (drop sk)
+      (set k (add k (const i64 1)))))
+    (return (const unit)))
+
+  (fn find_path_native
+    (params (h i64) (path string)) (ret i64) (effects alloc)
+    (if (not (call valid_handle_native h)) (do (return (const i64 -1))) (do))
+    (let node (cast wrap i64 (vec.get_u32 h (const u64 4) (const u32 0))))
+    (let plen (cast wrap i64 (str.len path)))
+    (if (eq plen (const i64 0)) (do (return node)) (do))
+    (let cached (call path_cache_get_native h path plen))
+    (if (ge cached (const i64 0)) (do (return cached)) (do))
+    (let sh (call src_handle_of h))
+    (let pid (call source_pin_of h))
+    (let src (str.pinned pid))
+    (let pidx (const i64 0))
+    (let seg_start (const i64 0))
+    (let seg_len (const i64 0))
+    (let kind (const u32 0))
+    (let child (const i64 -1))
+    (let idxv (const u64 0))
+    (let j (const i64 0))
+    (let c (const u8 0))
+    (let over (const bool false))
+    (let digit (const u64 0))
+    (let sl (const u8 47))
+    (while (lt pidx plen) (do
+      (while (and (lt pidx plen) (eq (str.byte_at path (cast wrap u64 pidx)) sl)) (do
+        (set pidx (add pidx (const i64 1)))))
+      (if (ge pidx plen) (do (break)) (do))
+      (set seg_start pidx)
+      (set pidx (call next_slash_or_end_native path pidx plen))
+      (set seg_len (sub pidx seg_start))
+      (set kind (band (call node_word h node (const u64 0)) (const u32 7)))
+      (if (eq kind (const u32 7)) (do
+        (set child (call find_member h src sh node path seg_start seg_len))
+        (if (lt child (const i64 0)) (do (return (const i64 -1))) (do))
+        (set node child)) (do
+        (if (eq kind (const u32 6)) (do
+          (set idxv (const u64 0))
+          (set over (const bool false))
+          (set j (const i64 0))
+          (while (lt j seg_len) (do
+            (set c (str.byte_at path (cast wrap u64 (add seg_start j))))
+            (if (or (lt c (const u8 48)) (gt c (const u8 57)))
+              (do (return (const i64 -1))) (do))
+            (set digit (cast wrap u64 (sub c (const u8 48))))
+            (if (not over)
+              (do
+                (if (or (gt idxv (const u64 1844674407370955161))
+                        (and (eq idxv (const u64 1844674407370955161)) (gt digit (const u64 5))))
+                  (do (set over (const bool true)))
+                  (do (set idxv (add (mul idxv (const u64 10)) digit)))))
+              (do))
+            (set j (add j (const i64 1)))))
+          (if over (do (return (const i64 -1))) (do))
+          (set child (call array_child h node idxv))
+          (if (lt child (const i64 0)) (do (return (const i64 -1))) (do))
+          (set node child)) (do
+          (return (const i64 -1))))))))
+    (call path_cache_put_native h path plen node)
+    (return node))
+
+  (fn path_type
+    (params (h i64) (path string)) (ret u32) (effects alloc)
+    (let node (call find_path_native h path))
+    (if (lt node (const i64 0)) (do (return (const u32 0))) (do))
+    (return (band (call node_word h node (const u64 0)) (const u32 7))))
+
+  (fn path_len
+    (params (h i64) (path string)) (ret i64) (effects alloc)
+    (let node (call find_path_native h path))
+    (if (lt node (const i64 0)) (do (return (const i64 -1))) (do))
+    (let kind (band (call node_word h node (const u64 0)) (const u32 7)))
+    (if (or (eq kind (const u32 6)) (eq kind (const u32 7)))
+      (do (return (cast wrap i64 (call node_word h node (const u64 3))))) (do))
+    (return (const i64 -1)))
+
+  (fn path_u64
+    (params (h i64) (path string) (fallback u64)) (ret u64) (effects alloc)
+    (let node (call find_path_native h path))
+    (if (lt node (const i64 0)) (do (return fallback)) (do))
+    (let kf (call node_word h node (const u64 0)))
+    (if (ne (band kf (const u32 7)) (const u32 3)) (do (return fallback)) (do))
+    (if (ne (band kf (const u32 16)) (const u32 0)) (do (return fallback)) (do))
+    (let lo (call node_word h node (const u64 2)))
+    (let hi (call node_word h node (const u64 3)))
+    (return (bor (cast wrap u64 lo) (shl (cast wrap u64 hi) (const u64 32)))))
+
+  (fn path_i64
+    (params (h i64) (path string) (fallback i64)) (ret i64) (effects alloc)
+    (let node (call find_path_native h path))
+    (if (lt node (const i64 0)) (do (return fallback)) (do))
+    (let kf (call node_word h node (const u64 0)))
+    (if (ne (band kf (const u32 7)) (const u32 3)) (do (return fallback)) (do))
+    (let lo (call node_word h node (const u64 2)))
+    (let hi (call node_word h node (const u64 3)))
+    (let raw (bor (cast wrap u64 lo) (shl (cast wrap u64 hi) (const u64 32))))
+    (if (ne (band kf (const u32 16)) (const u32 0))
+      (do (return (cast wrap i64 raw))) (do))
+    (if (le raw (const u64 9223372036854775807))
+      (do (return (cast wrap i64 raw))) (do))
+    (return fallback))
+
+  (fn fast_f64_or_native
+    (inline)
+    (params (s string) (off u64) (len u64) (fallback f64)) (ret f64) (effects alloc)
+    (let i off)
+    (let end (add off len))
+    (let neg (const bool false))
+    (let mant (const u64 0))
+    (let nd (const u64 0))
+    (let frac (const u64 0))
+    (let after (const bool false))
+    (let ok (const bool true))
+    (let c (const u8 0))
+    (let d (const u64 0))
+    (if (and (lt i end) (eq (str.byte_at s i) (const u8 45)))
+      (do (set neg (const bool true)) (set i (add i (const u64 1))))
+      (do))
+    (while (lt i end) (do
+      (set c (str.byte_at s i))
+      (if (eq c (const u8 46))
+        (do
+          (if after (do (set ok (const bool false))) (do))
+          (set after (const bool true)))
+        (do
+          (if (and (ge c (const u8 48)) (le c (const u8 57)))
+            (do
+              (set d (cast wrap u64 (sub c (const u8 48))))
+              (if (ge nd (const u64 15))
+                (do (set ok (const bool false)))
+                (do
+                  (set mant (add (mul mant (const u64 10)) d))
+                  (set nd (add nd (const u64 1)))
+                  (if after (do (set frac (add frac (const u64 1)))) (do)))))
+            (do (set ok (const bool false))))))
+      (set i (add i (const u64 1)))))
+    (if (not ok) (do (return (str.parse_f64_or (str.slice s off len) fallback))) (do))
+    (if (or (gt frac (const u64 15)) (gt nd (const u64 15)))
+      (do (return (str.parse_f64_or (str.slice s off len) fallback))) (do))
+    (let m2 mant)
+    (let k (const u64 0))
+    (let rem5 (const u64 0))
+    (while (and ok (lt k frac)) (do
+      (set rem5 (match (rem m2 (const u64 5)) (ok v) v (err) (const u64 1)))
+      (if (ne rem5 (const u64 0))
+        (do (set ok (const bool false)))
+        (do
+          (set m2 (match (div m2 (const u64 5)) (ok v) v (err) (const u64 0)))
+          (set k (add k (const u64 1)))))))
+    (if (not ok) (do (return (str.parse_f64_or (str.slice s off len) fallback))) (do))
+    (let den (shl (const u64 1) frac))
+    (let cf (match (cast checked f64 m2) (ok v) v (err) fallback))
+    (let cfd (match (cast checked f64 den) (ok v) v (err) fallback))
+    (let val (fdiv cf cfd))
+    (if neg (do (set val (fmul val (const f64 -1.0)))) (do))
+    (return val))
+
+  (fn path_f64
+    (params (h i64) (path string) (fallback f64)) (ret f64) (effects alloc)
+    (let node (call find_path_native h path))
+    (if (lt node (const i64 0)) (do (return fallback)) (do))
+    (let kf (call node_word h node (const u64 0)))
+    (let kind (band kf (const u32 7)))
+    (if (eq kind (const u32 4)) (do
+      (let off (call node_word h node (const u64 2)))
+      (let len (call node_word h node (const u64 3)))
+      (let pid3 (call source_pin_of h))
+      (let src3 (str.pinned pid3))
+      (return (call fast_f64_or_native src3 (cast wrap u64 off) (cast wrap u64 len) fallback))) (do))
+    (if (eq kind (const u32 3)) (do
+      (let lo (call node_word h node (const u64 2)))
+      (let hi (call node_word h node (const u64 3)))
+      (let raw (bor (cast wrap u64 lo) (shl (cast wrap u64 hi) (const u64 32))))
+      (if (ne (band kf (const u32 16)) (const u32 0)) (do
+        (let raw_s (cast wrap i64 raw))
+        (return (match (cast checked f64 raw_s) (ok v) v (err) fallback))) (do))
+      (return (match (cast checked f64 raw) (ok v) v (err) fallback))) (do))
+    (return fallback))
+
+  (fn path_bool
+    (params (h i64) (path string) (fallback bool)) (ret bool) (effects alloc)
+    (let node (call find_path_native h path))
+    (if (lt node (const i64 0)) (do (return fallback)) (do))
+    (let kf (call node_word h node (const u64 0)))
+    (if (ne (band kf (const u32 7)) (const u32 2)) (do (return fallback)) (do))
+    (return (ne (call node_word h node (const u64 2)) (const u32 0))))
+
+  (fn path_string
+    (params (h i64) (path string) (fallback string)) (ret string) (effects alloc)
+    (let node (call find_path_native h path))
+    (if (lt node (const i64 0)) (do (return fallback)) (do))
+    (let kf (call node_word h node (const u64 0)))
+    (if (ne (band kf (const u32 7)) (const u32 5)) (do (return fallback)) (do))
+    (let off (call node_word h node (const u64 2)))
+    (let len (call node_word h node (const u64 3)))
+    (if (ne (band off (const u32 2147483648)) (const u32 0)) (do
+      (let sh (call src_handle_of h))
+      (let base (band off (const u32 2147483647)))
+      (return (vec.slice_to_string_u32 sh (cast wrap u64 base) (cast wrap u64 len)))) (do))
+    (let pid4 (call source_pin_of h))
+    (let src4 (str.pinned pid4))
+    (return (str.slice src4 (cast wrap u64 off) (cast wrap u64 len))))
+
+  (fn value_type
+    (params (h i64)) (ret u32) (effects alloc)
+    (if (not (call valid_handle_native h)) (do (return (const u32 0))) (do))
+    (let root (cast wrap i64 (vec.get_u32 h (const u64 4) (const u32 0))))
+    (return (band (call node_word h root (const u64 0)) (const u32 7))))
+
+  (fn write_newline_indent
+    (params (h i64) (depth u64) (width u64)) (ret bool) (effects alloc)
+    (let nlsp "\n                                                                ")
+    (let extra (mul depth width))
+    (if (le extra (const u64 64))
+      (do (return (bytes.append_str h (str.slice nlsp (const u64 0) (add extra (const u64 1))))))
+      (do))
+    (let ok (bytes.append_str h (str.slice nlsp (const u64 0) (const u64 65))))
+    (let rem (sub extra (const u64 64)))
+    (let take (const u64 0))
+    (while (and ok (gt rem (const u64 0))) (do
+      (if (gt rem (const u64 64)) (do (set take (const u64 64))) (do (set take rem)))
+      (set ok (bytes.append_str h (str.slice nlsp (const u64 1) take)))
+      (set rem (sub rem take))))
+    (return ok))
+
+  (fn free_handle
+    (params (h i64)) (ret unit) (effects alloc)
+    (if (call valid_handle_native h) (do
+      (let plo (vec.get_u32 h (const u64 6) (const u32 0)))
+      (let phi (vec.get_u32 h (const u64 7) (const u32 0)))
+      (let pid (cast wrap i64 (bor (cast wrap u64 plo) (shl (cast wrap u64 phi) (const u64 32)))))
+      (str.unpin pid)
+      (let clo (vec.get_u32 h (const u64 8) (const u32 0)))
+      (let chi (vec.get_u32 h (const u64 9) (const u32 0)))
+      (let cv (cast wrap i64 (bor (cast wrap u64 clo) (shl (cast wrap u64 chi) (const u64 32)))))
+      (if (gt cv (const i64 0)) (do (vec.free_u32 cv)) (do))
+      (let sh (call src_handle_of h))
+      (if (gt sh (const i64 0)) (do (vec.free_u32 sh)) (do))
+      (let pclo (vec.get_u32 h (const u64 10) (const u32 0)))
+      (let pchi (vec.get_u32 h (const u64 11) (const u32 0)))
+      (let pcv (cast wrap i64 (bor (cast wrap u64 pclo) (shl (cast wrap u64 pchi) (const u64 32)))))
+      (if (gt pcv (const i64 0)) (do (vec.free_u32 pcv)) (do))
+      (vec.free_u32 h)) (do))
+    (return (const unit)))
+
+  (fn valid_fast_native
+    (params (s string)) (ret bool) (effects alloc)
+    (let doc (call parse_result s))
+    (let ok (match doc
+      (ok h) (do (call free_handle h) (const bool true))
+      (err o) (do (drop o) (const bool false))))
+    (return ok))
+
+  (fn minify_or
+    (doc "remove whitespace outside JSON strings after validation; invalid input returns fallback")
+    (params (text string) (fallback string)) (ret string) (effects alloc)
+    (if (not (call valid_fast_native text)) (do (return fallback)) (do))
+    (let n (str.len text))
+    (let ws (str.find_special text (const u64 0) (const u32 0) (const u32 0) (const u32 33) (const u32 255)))
+    (if (ge ws n) (do (return text)) (do))
+    (let h (bytes.new (add n (const u64 8))))
+    (let i (const u64 0))
+    (let ok (const bool true))
+    (let in_str (const bool false))
+    (let r (const u64 0))
+    (let b (const u8 0))
+    (while (and ok (lt i n)) (do
+      (if in_str
+        (do
+          (set r (str.find_special text i (const u32 34) (const u32 92) (const u32 32) (const u32 255)))
+          (if (ge r n)
+            (do
+              (set ok (call append_range_inline h text i n))
+              (set i n))
+            (do
+              (set b (str.byte_at text r))
+              (if (eq b (const u8 34))
+                (do
+                  (set ok (call append_range_inline h text i (add r (const u64 1))))
+                  (set i (add r (const u64 1)))
+                  (set in_str (const bool false)))
+                (do
+                  (if (eq b (const u8 92))
+                    (do
+                      (if (lt (add r (const u64 1)) n)
+                        (do
+                          (set ok (call append_range_inline h text i (add r (const u64 2))))
+                          (set i (add r (const u64 2))))
+                        (do
+                          (set ok (call append_range_inline h text i n))
+                          (set i n))))
+                    (do
+                      (set ok (call append_range_inline h text i (add r (const u64 1))))
+                      (set i (add r (const u64 1))))))))))
+        (do
+          (set r (str.find_special text i (const u32 34) (const u32 34) (const u32 33) (const u32 255)))
+          (if (ge r n)
+            (do
+              (set ok (call append_range_inline h text i n))
+              (set i n))
+            (do
+              (set b (str.byte_at text r))
+              (if (eq b (const u8 34))
+                (do
+                  (set ok (call append_range_inline h text i (add r (const u64 1))))
+                  (set i (add r (const u64 1)))
+                  (set in_str (const bool true)))
+                (do
+                  (set ok (call append_range_inline h text i r))
+                  (set i r)
+                  (while (and (lt i n) (le (str.byte_at text i) (const u8 32))) (do
+                    (set i (add i (const u64 1)))))))))))))
+    (let out (bytes.take_string h))
+    (bytes.free h)
+    (return out))
+
+  (fn pretty_or
+    (doc "reformat validated JSON with per-level indent spaces (0..8); invalid input or indent returns fallback")
+    (params (text string) (indent u32) (fallback string)) (ret string) (effects alloc)
+    (if (gt (cast wrap u64 indent) (const u64 8)) (do (return fallback)) (do))
+    (if (not (call valid_fast_native text)) (do (return fallback)) (do))
+    (let n (str.len text))
+    (let h (bytes.new (add (add n n) (const u64 64))))
+    (let i (const u64 0))
+    (let depth (const u64 0))
+    (let width (cast wrap u64 indent))
+    (let ok (const bool true))
+    (let b (const u8 0))
+    (let c2 (const u8 0))
+    (let j (const u64 0))
+    (let r (const u64 0))
+    (let extra (const u64 0))
+    (while (and ok (lt i n)) (do
+      (set b (str.byte_at text i))
+      (if (eq b (const u8 34)) (do
+        (set j (add i (const u64 1)))
+        (while (lt j n) (do
+          (set r (str.find_special text j (const u32 34) (const u32 92) (const u32 32) (const u32 255)))
+          (if (ge r n) (do (set j n) (break)) (do))
+          (set c2 (str.byte_at text r))
+          (if (eq c2 (const u8 34)) (do (set j (add r (const u64 1))) (break)) (do))
+          (if (eq c2 (const u8 92))
+            (do (if (lt (add r (const u64 1)) n) (do (set j (add r (const u64 2)))) (do (set j n))))
+            (do (set j (add r (const u64 1)))))))
+        (set ok (call append_range_inline h text i j))
+        (set i j))
+        (do
+          (if (le b (const u8 32)) (do (set i (add i (const u64 1))))
+            (do
+              (if (eq b (const u8 123)) (do
+                (set j (add i (const u64 1)))
+                (while (and (lt j n) (le (str.byte_at text j) (const u8 32))) (do
+                  (set j (add j (const u64 1)))))
+                (if (and (lt j n) (eq (str.byte_at text j) (const u8 125))) (do
+                  (set ok (bytes.append2_u8 h (const u32 123) (const u32 125)))
+                  (set i (add j (const u64 1))))
+                  (do
+                    (set depth (add depth (const u64 1)))
+                    (set extra (mul depth width))
+                    (if (le extra (const u64 64))
+                      (do (set ok (bytes.append_str h (str.slice "{\n                                                                " (const u64 0) (add extra (const u64 2))))))
+                      (do
+                        (set ok (bytes.append_u8 h (const u32 123)))
+                        (set ok (call write_newline_indent h depth width))))
+                    (set i (add i (const u64 1))))))
+                (do
+              (if (eq b (const u8 91)) (do
+                (set j (add i (const u64 1)))
+                (while (and (lt j n) (le (str.byte_at text j) (const u8 32))) (do
+                  (set j (add j (const u64 1)))))
+                (if (and (lt j n) (eq (str.byte_at text j) (const u8 93))) (do
+                  (set ok (bytes.append2_u8 h (const u32 91) (const u32 93)))
+                  (set i (add j (const u64 1))))
+                  (do
+                    (set depth (add depth (const u64 1)))
+                    (set extra (mul depth width))
+                    (if (le extra (const u64 64))
+                      (do (set ok (bytes.append_str h (str.slice "[\n                                                                " (const u64 0) (add extra (const u64 2))))))
+                      (do
+                        (set ok (bytes.append_u8 h (const u32 91)))
+                        (set ok (call write_newline_indent h depth width))))
+                    (set i (add i (const u64 1))))))
+                (do
+              (if (eq b (const u8 125)) (do
+                (if (gt depth (const u64 0)) (do (set depth (sub depth (const u64 1)))) (do))
+                (set ok (call write_newline_indent h depth width))
+                (set ok (bytes.append_u8 h (const u32 125)))
+                (set i (add i (const u64 1))))
+                (do
+              (if (eq b (const u8 93)) (do
+                (if (gt depth (const u64 0)) (do (set depth (sub depth (const u64 1)))) (do))
+                (set ok (call write_newline_indent h depth width))
+                (set ok (bytes.append_u8 h (const u32 93)))
+                (set i (add i (const u64 1))))
+                (do
+              (if (eq b (const u8 44)) (do
+                (set extra (mul depth width))
+                (if (le extra (const u64 64))
+                  (do (set ok (bytes.append_str h (str.slice ",\n                                                                " (const u64 0) (add extra (const u64 2))))))
+                  (do
+                    (set ok (bytes.append_u8 h (const u32 44)))
+                    (set ok (call write_newline_indent h depth width))))
+                (set i (add i (const u64 1))))
+                (do
+              (if (eq b (const u8 58)) (do
+                (set ok (bytes.append2_u8 h (const u32 58) (const u32 32)))
+                (set i (add i (const u64 1))))
+                (do
+                  (set j i)
+                  (while (and (lt j n)
+                              (do
+                                (set c2 (str.byte_at text j))
+                                (and (gt c2 (const u8 32))
+                                     (and (ne c2 (const u8 44))
+                                          (and (ne c2 (const u8 93))
+                                               (ne c2 (const u8 125)))))))
+                    (do
+                      (set j (add j (const u64 1)))))
+                  (set ok (call append_range_inline h text i j))
+                  (set i j)))))))))))))))))))
+    (let out (bytes.take_string h))
+    (bytes.free h)
+    (return out))
+
+  (fn pointer_escape
+    (doc "escape one JSON Pointer reference token per RFC 6901 (~ -> ~0, / -> ~1); other bytes pass through")
+    (params (token string)) (ret string) (effects alloc)
+    (let h (bytes.new (add (str.len token) (const u64 8))))
+    (let n (str.len token))
+    (let i (const u64 0))
+    (let b (const u8 0))
+    (let ok (const bool true))
+    (while (lt i n) (do
+      (set b (str.byte_at token i))
+      (if (eq b (const u8 126)) (do
+        (set ok (bytes.append_u8 h (const u32 126)))
+        (set ok (bytes.append_u8 h (const u32 48))))
+        (do
+          (if (eq b (const u8 47)) (do
+            (set ok (bytes.append_u8 h (const u32 126)))
+            (set ok (bytes.append_u8 h (const u32 49))))
+            (do
+              (set ok (bytes.append_u8 h (cast wrap u32 b)))))))
+      (set i (add i (const u64 1)))))
+    (let out (bytes.to_string h))
+    (bytes.free h)
+    (return out))
+
+  (fn pointer_unescape_or
+    (doc "unescape one RFC 6901 JSON Pointer reference token in one left-to-right pass; NUL, dangling ~, or ~ followed by non 0/1 returns fallback")
+    (params (token string) (fallback string)) (ret string) (effects alloc)
+    (let h (bytes.new (add (str.len token) (const u64 8))))
+    (let n (str.len token))
+    (let i (const u64 0))
+    (let b (const u8 0))
+    (let nb (const u8 0))
+    (let ok (const bool true))
+    (while (and ok (lt i n)) (do
+      (set b (str.byte_at token i))
+      (if (eq b (const u8 0)) (do
+        (set ok (const bool false)))
+        (do
+          (if (eq b (const u8 126)) (do
+            (if (lt (add i (const u64 1)) n) (do
+              (set nb (str.byte_at token (add i (const u64 1))))
+              (if (eq nb (const u8 48)) (do
+                (set ok (bytes.append_u8 h (const u32 126)))
+                (set i (add i (const u64 2))))
+                (do
+                  (if (eq nb (const u8 49)) (do
+                    (set ok (bytes.append_u8 h (const u32 47)))
+                    (set i (add i (const u64 2))))
+                    (do (set ok (const bool false)))))))
+              (do (set ok (const bool false)))))
+            (do
+              (set ok (bytes.append_u8 h (cast wrap u32 b)))
+              (set i (add i (const u64 1)))))))))
+    (let out fallback)
+    (if ok (do
+      (set out (bytes.to_string h)))
+      (do))
+    (bytes.free h)
+    (return out))
+
+  (fn pointer_join_or
+    (doc "append an escaped reference token to a valid RFC 6901 JSON Pointer; invalid pointer or NUL in either argument returns fallback")
+    (params (pointer string) (token string) (fallback string)) (ret string) (effects alloc)
+    (let ok (const bool true))
+    (let pn (str.len pointer))
+    (let pi (const u64 0))
+    (let pb (const u8 0))
+    (let pnb (const u8 0))
+    (if (gt pn (const u64 0)) (do
+      (if (ne (str.byte_at pointer (const u64 0)) (const u8 47))
+        (do (set ok (const bool false)))
+        (do)))
+      (do))
+    (while (and ok (lt pi pn)) (do
+      (set pb (str.byte_at pointer pi))
+      (if (eq pb (const u8 0)) (do
+        (set ok (const bool false)))
+        (do
+          (if (eq pb (const u8 126)) (do
+            (if (lt (add pi (const u64 1)) pn) (do
+              (set pnb (str.byte_at pointer (add pi (const u64 1))))
+              (if (eq pnb (const u8 48)) (do
+                (set pi (add pi (const u64 2))))
+                (do
+                  (if (eq pnb (const u8 49)) (do
+                    (set pi (add pi (const u64 2))))
+                    (do (set ok (const bool false)))))))
+              (do (set ok (const bool false)))))
+            (do
+              (set pi (add pi (const u64 1)))))))))
+    (let tn (str.len token))
+    (let ti (const u64 0))
+    (while (and ok (lt ti tn)) (do
+      (if (eq (str.byte_at token ti) (const u8 0))
+        (do (set ok (const bool false)))
+        (do))
+      (set ti (add ti (const u64 1)))))
+    (if (not ok) (do (return fallback)) (do))
+    (let esc (call pointer_escape token))
+    (let h (bytes.new (add (add pn (str.len esc)) (const u64 8))))
+    (let wok (const bool true))
+    (if (gt pn (const u64 0)) (do
+      (set wok (bytes.append_str h pointer)))
+      (do))
+    (set wok (bytes.append_u8 h (const u32 47)))
+    (set wok (bytes.append_str h esc))
+    (let out (bytes.to_string h))
+    (bytes.free h)
+    (return out))
+
+)

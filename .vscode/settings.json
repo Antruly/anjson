@@ -1,0 +1,5 @@
+{
+  "anlang.format.command": "/home/zwy/projects/anjson-refs/toolchain/anlangc",
+  "anlang.includeDirs": ["/home/zwy/projects/anjson-refs/toolchain/std"],
+  "anlang.project.entry": "src/anjson.anl"
+}

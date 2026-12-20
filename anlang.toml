@@ -1,0 +1,5 @@
+name = "anjson"
+entry = "src/anjson.anl"
+
+[build]
+out = "build/anjson"

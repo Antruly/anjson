@@ -1,0 +1,51 @@
+ANLANGC ?= /home/zwy/projects/anjson-refs/toolchain/anlangc
+ANLANG_STD ?= /home/zwy/projects/anjson-refs/toolchain/std
+ANLANG_INCLUDE_PATH := $(ANLANG_STD)
+CC ?= clang
+JSON_LIBS_DIR ?= /home/zwy/projects/anjson-refs
+export ANLANG_INCLUDE_PATH ANLANGC ANLANG_STD JSON_LIBS_DIR
+
+BUILD := build
+BENCH_ANL := tests/bench/json/bench.anl \
+             tests/bench/json/bench_dom.anl \
+             tests/bench/json/bench_dom_inproc.anl \
+             tests/bench/json/bench_ops_inproc.anl \
+             tests/bench/json/bench_query_inproc.anl \
+             tests/bench/json/bench_valid_inproc.anl
+
+.PHONY: all check build test parity smoke bench clean
+
+all: build
+
+prepare:
+	@mkdir -p $(BUILD)
+
+check:
+	$(ANLANGC) check src/anjson.anl
+	$(ANLANGC) check tests/build_smoke.anl
+	@for f in $(BENCH_ANL); do $(ANLANGC) check "$$f" || exit 1; done
+
+build: prepare
+	$(ANLANGC) build tests/build_smoke.anl -o $(BUILD)/anjson_smoke
+
+test: check build parity smoke
+
+parity:
+	python3 tests/json_native_parity.py
+
+smoke: build
+	python3 tests/json_smoke.py
+	python3 tests/json_corpus.py
+	python3 tests/json_query_smoke.py
+	python3 tests/json_writer_smoke.py
+	python3 tests/json_unescape_smoke.py
+	python3 tests/json_pointer_smoke.py
+	./$(BUILD)/anjson_smoke
+
+bench: prepare
+	python3 tests/bench/bench_dom_parity.py
+	python3 tests/bench/bench_json_dimensions.py
+	python3 tests/bench/bench_json.py
+
+clean:
+	rm -rf $(BUILD)
