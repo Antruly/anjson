@@ -95,12 +95,12 @@ jobs:
             ANLANGC="$GITHUB_WORKSPACE/compiler/build/anlangc" \
             ANLANG_STD="$GITHUB_WORKSPACE/compiler/anlang/lib/std" \
             parity smoke
-      - name: C ABI shared library tests
+      - name: C ABI and yyjson-compatible shared library tests
         run: |
           make -C anjson-src -j2 CC=clang \
             ANLANGC="$GITHUB_WORKSPACE/compiler/build/anlangc" \
             ANLANG_STD="$GITHUB_WORKSPACE/compiler/anlang/lib/std" \
-            lib capi-test
+            lib capi-test yyjson-compat-test
       - name: Benchmarks (C yyjson controls skip when sources are absent)
         run: |
           make -C anjson-src -j2 CC=clang \

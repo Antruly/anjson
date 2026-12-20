@@ -13,7 +13,7 @@ BENCH_ANL := tests/bench/json/bench.anl \
              tests/bench/json/bench_query_inproc.anl \
              tests/bench/json/bench_valid_inproc.anl
 
-.PHONY: all check build test parity smoke bench bench-cabi lib capi-test yyjson-compat clean
+.PHONY: all check build test parity smoke bench bench-cabi lib capi-test yyjson-compat yyjson-compat-test clean
 
 all: build
 
@@ -49,6 +49,9 @@ yyjson-compat: $(BUILD)/libanjson_yyjson.so
 
 $(BUILD)/libanjson_yyjson.so: compat/yyjson/src/compat.anl src/anjson.anl | prepare
 	$(ANLANGC) build --shared compat/yyjson/src/compat.anl -o $@
+
+yyjson-compat-test: yyjson-compat
+	python3 tests/yyjson_compat_smoke.py
 
 
 test: check build parity smoke capi-test
