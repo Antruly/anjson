@@ -1005,6 +1005,7 @@
     (return (const unit)))
 
   (fn push_node4_u
+    (private)
     (inline)
     (params (nh i64) (kf u32) (koff u32) (a u32) (b u32)) (ret unit) (effects alloc)
     (let rok (vec.append_u32_4_unchecked nh kf koff a b))
@@ -1146,6 +1147,7 @@
     (return (cast wrap i64 i)))
 
   (fn parse_number_node_fast
+    (private)
     (inline)
     (params (s string) (nh i64) (pos u64) (slen u64) (c0 u8) (koff u32))
     (ret i64) (effects alloc)
@@ -1300,6 +1302,7 @@
     (return i))
 
   (fn parse_string_complex_node
+    (private)
     (params (s string) (nh i64) (st0 i64) (i0 i64) (n i64) (koff u32)) (ret i64) (effects alloc)
     (let raw (call scan_string_complex_native s nh st0 i0 n))
     (if (lt raw (const i64 0)) (do (return raw)) (do))
@@ -1314,6 +1317,7 @@
     (return nextp))
 
   (fn decode_key_complex
+    (private)
     (params (s string) (nh i64) (st0 i64) (i0 i64) (n i64)) (ret i64) (effects alloc)
     (let raw (call scan_string_complex_native s nh st0 i0 n))
     (if (lt raw (const i64 0)) (do (return raw)) (do))
@@ -1335,6 +1339,7 @@
     (return (call parse_string_complex_node s nh (cast wrap i64 start) (cast wrap i64 r) (cast wrap i64 slen) koff)))
 
   (fn parse_string_node_native_fast
+    (private)
     (inline)
     (params (s string) (nh i64) (pos u64) (slen u64) (koff u32))
     (ret i64) (effects alloc)
@@ -1380,6 +1385,7 @@
     (return (call err_u pos)))
 
   (fn parse_scalar_native_fast
+    (private)
     (inline)
     (params (s string) (nh i64) (pos u64) (slen u64) (c u8) (koff u32))
     (ret i64) (effects alloc)
@@ -1418,6 +1424,7 @@
     (return (call parse_scalar_native s nh pos slen c (const u32 0))))
 
   (fn parse_str_array_fast
+    (private)
     (params (s string) (nh i64) (nidx u64) (pos u64) (slen u64)) (ret i64) (effects alloc)
     (if (gt (add pos (const u64 32)) slen) (do (return (const i64 -1))) (do))
     (let blk (simd.load_str32_unchecked s pos))
@@ -1454,6 +1461,7 @@
     (return (cast wrap i64 nextp)))
 
   (fn parse_doc_fast
+    (private)
     (params (s string) (nh i64)) (ret i64) (effects alloc)
     (let slen (str.len s))
     (if (or (gt slen (const u64 2147483000)) (lt slen (const u64 64)))
