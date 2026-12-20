@@ -1383,10 +1383,6 @@
     (inline)
     (params (s string) (nh i64) (pos u64) (slen u64) (c u8) (koff u32))
     (ret i64) (effects alloc)
-    (if (eq c (const u8 34)) (do
-      (return (call parse_string_node_native_fast s nh pos slen koff))) (do))
-    (if (or (eq c (const u8 45)) (and (ge c (const u8 48)) (le c (const u8 57)))) (do
-      (return (call parse_number_node_fast s nh pos slen c koff))) (do))
     (if (eq c (const u8 116)) (do
       (if (eq (str.load_u32_le s pos) (const u32 1702195828))
         (do (call push_node4_u nh (const u32 2) koff (const u32 1) (const u32 0))
@@ -1435,19 +1431,17 @@
     (let done (const bool false))
     (let nextp (const u64 0))
     (while (not done) (do
-      (if (ge i (const u32 32)) (do (return (const i64 -1))) (do))
       (if (ne (str.byte_at_unchecked s (add pos (cast wrap u64 i))) (const u32 34))
         (do (return (const i64 -1))) (do))
       (let mq (shr qm (add i (const u32 1))))
-      (if (eq mq (const u32 0)) (do (return (const i64 -1))) (do))
-      (let cd (bit.ctz_u32 mq))
+      (let cd (bit.ctz_u32 (bor mq (const u32 2147483648))))
       (call push_node4_u nh (const u32 5) (const u32 0)
             (cast wrap u32 (add (add pos (cast wrap u64 i)) (const u64 1)))
             (cast wrap u32 cd))
       (set cnt (add cnt (const u64 1)))
       (let after (add (add i (const u32 1)) cd))
       (let sep (add after (const u32 1)))
-      (if (ge sep (const u32 32)) (do (return (const i64 -1))) (do))
+      (if (ge sep (const u32 30)) (do (return (const i64 -1))) (do))
       (let ch (str.byte_at_unchecked s (add pos (cast wrap u64 sep))))
       (if (eq ch (const u32 93)) (do
         (set nextp (add (add pos (cast wrap u64 sep)) (const u64 1)))
@@ -1462,7 +1456,7 @@
   (fn parse_doc_fast
     (params (s string) (nh i64)) (ret i64) (effects alloc)
     (let slen (str.len s))
-    (if (or (gt slen (const u64 2147483000)) (lt slen (const u64 2)))
+    (if (or (gt slen (const u64 2147483000)) (lt slen (const u64 64)))
       (do (return (const i64 -2))) (do))
     (let c0 (str.byte_at s (const u64 0)))
     (if (and (ne c0 (const u8 123)) (ne c0 (const u8 91)))
@@ -1499,49 +1493,55 @@
         (if (ne c (const u8 34)) (do (return (const i64 -2))) (do))
         (let kstart (add pos (const u64 1)))
         (let kr (str.find_special s kstart (const u32 34) (const u32 92) (const u32 32) (const u32 127)))
-        (if (ge kr slen) (do (return (const i64 -2))) (do))
-        (if (gt (add kr (const u64 4)) slen) (do (return (const i64 -2))) (do))
-        (let kw (str.load_u32_le_unchecked s kr))
+        (let kw (str.load_u32_le s kr))
         (if (ne (band kw (const u32 255)) (const u32 34)) (do (return (const i64 -2))) (do))
         (if (ne (band (shr kw (const u32 8)) (const u32 255)) (const u32 58)) (do (return (const i64 -2))) (do))
         (set pkey_off (cast wrap u32 kstart))
         (set pos (add kr (const u64 2)))
         (set c (cast wrap u8 (band (shr kw (const u32 16)) (const u32 255)))) ) (do))
-      (if (eq c (const u8 123)) (do
-        (let nidx_o (call node_total nh))
-        (set cur_count (add cur_count (const u64 1)))
-        (call push_node4_u nh (const u32 7) pkey_off
-              (cast wrap u32 cur_state)
-              (cast wrap u32 cur_count))
-        (set cur_state (bor (cast wrap u64 nidx_o) (const u64 2147483648)))
-        (set cur_count (const u64 0))
-        (set mode (const u32 1))
-        (set pkey_off (const u32 0))
-        (set pos (add pos (const u64 1)))
-        (continue)) (do))
-      (if (eq c (const u8 91)) (do
-        (let nidx_a (call node_total nh))
-        (let ncnt_a (add cur_count (const u64 1)))
-        (call push_node4_u nh (const u32 6) pkey_off
-              (cast wrap u32 cur_state)
-              (cast wrap u32 ncnt_a))
-        (let fa (call parse_str_array_fast s nh (cast wrap u64 nidx_a) (add pos (const u64 1)) slen))
-        (if (ge fa (const i64 0)) (do
-          (set pos (cast wrap u64 fa))
-          (set cur_count ncnt_a)
-          (set mode (const u32 0))
-          (set pkey_off (const u32 0))
-          (continue)) (do
-          (let aftera (add (const u64 16) (mul (cast wrap u64 nidx_a) (const u64 4))))
-          (let sl (vec.set_len_u32 nh aftera))
-          (drop sl)))
-        (set cur_state (cast wrap u64 nidx_a))
-        (set cur_count (const u64 0))
-        (set mode (const u32 1))
-        (set pkey_off (const u32 0))
-        (set pos (add pos (const u64 1)))
-        (continue)) (do))
-      (set res (call parse_scalar_native_fast s nh pos slen c pkey_off))
+      (if (eq c (const u8 34)) (do
+        (let rs (call parse_string_node_native_fast s nh pos slen pkey_off))
+        (if (lt rs (const i64 0)) (do (return (const i64 -2))) (do))
+        (set res rs)) (do
+        (if (and (ge c (const u8 48)) (le c (const u8 57))) (do
+          (let rn (call parse_number_node_fast s nh pos slen c pkey_off))
+          (if (lt rn (const i64 0)) (do (return (const i64 -2))) (do))
+          (set res rn)) (do
+          (if (eq c (const u8 123)) (do
+            (let nidx_o (call node_total nh))
+            (set cur_count (add cur_count (const u64 1)))
+            (call push_node4_u nh (const u32 7) pkey_off
+                  (cast wrap u32 cur_state)
+                  (cast wrap u32 cur_count))
+            (set cur_state (bor (cast wrap u64 nidx_o) (const u64 2147483648)))
+            (set cur_count (const u64 0))
+            (set mode (const u32 1))
+            (set pkey_off (const u32 0))
+            (set pos (add pos (const u64 1)))
+            (continue)) (do))
+          (if (eq c (const u8 91)) (do
+            (let nidx_a (call node_total nh))
+            (let ncnt_a (add cur_count (const u64 1)))
+            (call push_node4_u nh (const u32 6) pkey_off
+                  (cast wrap u32 cur_state)
+                  (cast wrap u32 ncnt_a))
+            (let fa (call parse_str_array_fast s nh (cast wrap u64 nidx_a) (add pos (const u64 1)) slen))
+            (if (ge fa (const i64 0)) (do
+              (set pos (cast wrap u64 fa))
+              (set cur_count ncnt_a)
+              (set mode (const u32 0))
+              (set pkey_off (const u32 0))
+              (continue)) (do
+              (let aftera (add (const u64 16) (mul (cast wrap u64 nidx_a) (const u64 4))))
+              (let sl (vec.set_len_u32 nh aftera))
+              (drop sl)))
+            (set cur_state (cast wrap u64 nidx_a))
+            (set cur_count (const u64 0))
+            (set mode (const u32 1))
+            (set pkey_off (const u32 0))
+            (set pos (add pos (const u64 1)))
+            (continue)) (do))
+          (set res (call parse_scalar_native_fast s nh pos slen c pkey_off))))))
       (if (lt res (const i64 0)) (do (return (const i64 -2))) (do))
       (set pos (cast wrap u64 res))
       (set cur_count (add cur_count (const u64 1)))
@@ -1702,7 +1702,7 @@
   (fn parse_result
     (params (s string)) (ret doc_result) (effects alloc)
     (let n (cast wrap i64 (str.len s)))
-    (let fast_ok (le n (const i64 33554432)))
+    (let fast_ok (le n (const i64 65536)))
     (let cap (if fast_ok
                  (add (mul n (const i64 4)) (const i64 16))
                  (if (le n (const i64 65536))
