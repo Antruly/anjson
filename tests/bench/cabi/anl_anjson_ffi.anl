@@ -1,0 +1,247 @@
+(anl 1
+  (module bench.cabi.anjson_ffi)
+  (import "fs.anl" (only read_file))
+  (import "io.anl" (only println_u64))
+  (import "time.anl" (only monotonic_ns))
+  (import "args.anl" (only get))
+  (import "string.anl" (only parse_u64_or equals))
+
+  ; Safe wrappers around the C ABI binding: raw pointers are created and
+  ; consumed only inside (unsafe ...) and never appear in these signatures.
+  (fn ffi_parse
+    (params (addr u64) (len u64))
+    (ret i64) (effects alloc)
+    (let p (unsafe (ptr.from_u64 u8 addr)))
+    (let err (unsafe (ptr.null u64)))
+    (let doc (unsafe (call.extern bench.anjson parse p len err)))
+    (return doc))
+
+  (fn ffi_free
+    (params (doc i64))
+    (ret unit) (effects alloc)
+    (unsafe (call.extern bench.anjson free doc))
+    (return (const unit)))
+
+  (fn ffi_path_u64
+    (params (doc i64) (paddr u64) (plen u64) (fb u64))
+    (ret u64) (effects alloc)
+    (let p (unsafe (ptr.from_u64 u8 paddr)))
+    (let r (unsafe (call.extern bench.anjson path_u64 doc p plen fb)))
+    (return r))
+
+  (fn ffi_path_len
+    (params (doc i64) (paddr u64) (plen u64))
+    (ret i64) (effects alloc)
+    (let p (unsafe (ptr.from_u64 u8 paddr)))
+    (let r (unsafe (call.extern bench.anjson path_len doc p plen)))
+    (return r))
+
+  (fn ffi_path_type
+    (params (doc i64) (paddr u64) (plen u64))
+    (ret u32) (effects alloc)
+    (let p (unsafe (ptr.from_u64 u8 paddr)))
+    (let r (unsafe (call.extern bench.anjson path_type doc p plen)))
+    (return r))
+
+  (fn ffi_path_f64
+    (params (doc i64) (paddr u64) (plen u64) (fb f64))
+    (ret f64) (effects alloc)
+    (let p (unsafe (ptr.from_u64 u8 paddr)))
+    (let r (unsafe (call.extern bench.anjson path_f64 doc p plen fb)))
+    (return r))
+
+  (fn ffi_path_bool
+    (params (doc i64) (paddr u64) (plen u64) (fb bool))
+    (ret bool) (effects alloc)
+    (let p (unsafe (ptr.from_u64 u8 paddr)))
+    (let r (unsafe (call.extern bench.anjson path_bool doc p plen fb)))
+    (return r))
+
+  (fn ffi_path_string
+    (params (doc i64) (paddr u64) (plen u64)
+            (outaddr u64) (cap u64) (olenaddr u64))
+    (ret i64) (effects alloc)
+    (let p (unsafe (ptr.from_u64 u8 paddr)))
+    (let out (unsafe (ptr.from_u64 u8 outaddr)))
+    (let ol (unsafe (ptr.from_u64 u64 olenaddr)))
+    (let rc (unsafe
+      (call.extern bench.anjson path_string doc p plen out cap ol)))
+    (return rc))
+
+  (fn mk_bytes
+    (params (s string))
+    (ret i64) (effects alloc)
+    (let h (bytes.new (str.len s)))
+    (let ok (bytes.append_str h s))
+    (if (not ok) (do (bytes.free h) (return (const i64 0))) (do))
+    (return h))
+
+  (fn main
+    (params)
+    (ret u32)
+    (effects io alloc)
+    (let workload (call get (const u64 0)))
+    (let file (call get (const u64 1)))
+    (let iters (call parse_u64_or (call get (const u64 2)) (const u64 1000)))
+    (let warm (call parse_u64_or (call get (const u64 3)) (const u64 50)))
+    (let rounds (call parse_u64_or (call get (const u64 4)) (const u64 5)))
+    (let is_w2 (call equals workload "w2"))
+    (let data (call read_file file))
+
+    ; Build JSON and path byte handles once, outside the timed loop.
+    (let dh (call mk_bytes data))
+    (let daddr (bytes.data_addr dh))
+    (let dlen (bytes.len dh))
+    (let p1h (call mk_bytes "items/123/id"))
+    (let p1a (bytes.data_addr p1h))
+    (let p1l (bytes.len p1h))
+    (let p2h (call mk_bytes "items/7/name"))
+    (let p2a (bytes.data_addr p2h))
+    (let p2l (bytes.len p2h))
+    (let p3h (call mk_bytes "items/12/active"))
+    (let p3a (bytes.data_addr p3h))
+    (let p3l (bytes.len p3h))
+    (let p4h (call mk_bytes "items/42/score"))
+    (let p4a (bytes.data_addr p4h))
+    (let p4l (bytes.len p4h))
+    (let p5h (call mk_bytes "items"))
+    (let p5a (bytes.data_addr p5h))
+    (let p5l (bytes.len p5h))
+    (let p6h (call mk_bytes "items/5/meta/ok"))
+    (let p6a (bytes.data_addr p6h))
+    (let p6l (bytes.len p6h))
+    (let p7h (call mk_bytes "items/100/meta/x"))
+    (let p7a (bytes.data_addr p7h))
+    (let p7l (bytes.len p7h))
+    (let p8h (call mk_bytes "items/5/tags"))
+    (let p8a (bytes.data_addr p8h))
+    (let p8l (bytes.len p8h))
+    (let p9h (call mk_bytes "count"))
+    (let p9a (bytes.data_addr p9h))
+    (let p9l (bytes.len p9h))
+    (let p10h (call mk_bytes "items/249/meta/note"))
+    (let p10a (bytes.data_addr p10h))
+    (let p10l (bytes.len p10h))
+
+    ; Reusable output buffer and out_len storage for path_string.
+    (let ob (bytes.new (const u64 64)))
+    (let obok (bytes.set_len ob (const u64 64)))
+    (let oa (bytes.data_addr ob))
+    (let lb (bytes.new (const u64 8)))
+    (let lbok (bytes.set_len lb (const u64 8)))
+    (let la (bytes.data_addr lb))
+
+    (let ok (const u64 0))
+    (let chk (const u64 0))
+
+    ; Warmup
+    (let i (const u64 0))
+    (while (lt i warm) (do
+      (let wdoc (call ffi_parse daddr dlen))
+      (if (gt wdoc (const i64 0)) (do
+        (if is_w2 (do
+          (let wq1 (call ffi_path_u64 wdoc p1a p1l (const u64 0)))
+          (let wrc2 (call ffi_path_string wdoc p2a p2l oa (const u64 64) la))
+          (let wq2 (const u64 0))
+          (if (eq wrc2 (const i64 0)) (do
+            (set wq2 (bytes.load_u64_le lb (const u64 0) (const u64 0))))
+            (do))
+          (let wq3 (call ffi_path_bool wdoc p3a p3l (const bool false)))
+          (let wq4 (call ffi_path_f64 wdoc p4a p4l (const f64 0.0)))
+          (let wq5 (call ffi_path_len wdoc p5a p5l))
+          (let wq6 (call ffi_path_type wdoc p6a p6l))
+          (let wq7 (call ffi_path_u64 wdoc p7a p7l (const u64 0)))
+          (let wq8 (call ffi_path_len wdoc p8a p8l))
+          (let wq9 (call ffi_path_u64 wdoc p9a p9l (const u64 0)))
+          (let wrc10 (call ffi_path_string wdoc p10a p10l oa (const u64 64) la))
+          (let wq10 (const u64 0))
+          (if (eq wrc10 (const i64 0)) (do
+            (set wq10 (bytes.load_u64_le lb (const u64 0) (const u64 0))))
+            (do))
+          (set chk (add chk wq1))
+          (set chk (add chk wq2))
+          (set chk (add chk (select wq3 (const u64 1) (const u64 0))))
+          (set chk (add chk
+            (select (gt wq4 (const f64 52.0)) (const u64 1) (const u64 0))))
+          (if (ge wq5 (const i64 0)) (do
+            (set chk (add chk (cast wrap u64 wq5)))) (do))
+          (set chk (add chk (cast wrap u64 wq6)))
+          (set chk (add chk wq7))
+          (if (ge wq8 (const i64 0)) (do
+            (set chk (add chk (cast wrap u64 wq8)))) (do))
+          (set chk (add chk wq9))
+          (set chk (add chk wq10))) (do))
+        (set ok (add ok (const u64 1)))
+        (call ffi_free wdoc)) (do))
+      (set i (add i (const u64 1)))))
+
+    (if is_w2
+      (do
+        (let rr (const u64 0))
+        (while (lt rr rounds) (do
+          (set ok (const u64 0))
+          (set chk (const u64 0))
+          (let t0 (call monotonic_ns))
+          (let j (const u64 0))
+          (while (lt j iters) (do
+            (let doc (call ffi_parse daddr dlen))
+            (if (gt doc (const i64 0)) (do
+              (let q1 (call ffi_path_u64 doc p1a p1l (const u64 0)))
+              (let rc2 (call ffi_path_string doc p2a p2l oa (const u64 64) la))
+              (let q2 (const u64 0))
+              (if (eq rc2 (const i64 0)) (do
+                (set q2 (bytes.load_u64_le lb (const u64 0) (const u64 0))))
+                (do))
+              (let q3 (call ffi_path_bool doc p3a p3l (const bool false)))
+              (let q4 (call ffi_path_f64 doc p4a p4l (const f64 0.0)))
+              (let q5 (call ffi_path_len doc p5a p5l))
+              (let q6 (call ffi_path_type doc p6a p6l))
+              (let q7 (call ffi_path_u64 doc p7a p7l (const u64 0)))
+              (let q8 (call ffi_path_len doc p8a p8l))
+              (let q9 (call ffi_path_u64 doc p9a p9l (const u64 0)))
+              (let rc10 (call ffi_path_string doc p10a p10l oa (const u64 64) la))
+              (let q10 (const u64 0))
+              (if (eq rc10 (const i64 0)) (do
+                (set q10 (bytes.load_u64_le lb (const u64 0) (const u64 0))))
+                (do))
+              (set chk (add chk q1))
+              (set chk (add chk q2))
+              (set chk (add chk (select q3 (const u64 1) (const u64 0))))
+              (set chk (add chk
+                (select (gt q4 (const f64 52.0)) (const u64 1) (const u64 0))))
+              (if (ge q5 (const i64 0)) (do
+                (set chk (add chk (cast wrap u64 q5)))) (do))
+              (set chk (add chk (cast wrap u64 q6)))
+              (set chk (add chk q7))
+              (if (ge q8 (const i64 0)) (do
+                (set chk (add chk (cast wrap u64 q8)))) (do))
+              (set chk (add chk q9))
+              (set chk (add chk q10))
+              (set ok (add ok (const u64 1)))
+              (call ffi_free doc)) (do))
+            (set j (add j (const u64 1)))))
+          (let t1 (call monotonic_ns))
+          (call println_u64 (sub t1 t0))
+          (set rr (add rr (const u64 1)))))
+        (const unit))
+      (do
+        (let rr_else (const u64 0))
+        (while (lt rr_else rounds) (do
+          (set ok (const u64 0))
+          (let t0_else (call monotonic_ns))
+          (let j_else (const u64 0))
+          (while (lt j_else iters) (do
+            (let doc_else (call ffi_parse daddr dlen))
+            (if (gt doc_else (const i64 0)) (do
+              (set ok (add ok (const u64 1)))
+              (call ffi_free doc_else)) (do))
+            (set j_else (add j_else (const u64 1)))))
+          (let t1_else (call monotonic_ns))
+          (call println_u64 (sub t1_else t0_else))
+          (set rr_else (add rr_else (const u64 1)))))
+        (const unit)))
+
+    (if (not is_w2) (do (set chk ok)) (do))
+    (call println_u64 ok)
+    (call println_u64 chk)
+    (return (const u32 0))))

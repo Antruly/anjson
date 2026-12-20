@@ -1,0 +1,116 @@
+/* C -> anjson C ABI benchmark workload.
+ * Usage: c_anjson <w1|w2|w3> <file> [iters] [warmup] [rounds]
+ * Prints one monotonic ns line per timed round, then two checksum lines:
+ *   ok_count, query_checksum
+ * w1/w3: parse + free. w2: parse + 10 /-path queries + free.
+ */
+#define _POSIX_C_SOURCE 200809L
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#include "anjson.h"
+
+static uint64_t now_ns(void) {
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
+
+static const char *const PATHS[10] = {
+    "items/123/id",   "items/7/name",    "items/12/active",
+    "items/42/score", "items",           "items/5/meta/ok",
+    "items/100/meta/x", "items/5/tags",  "count",
+    "items/249/meta/note",
+};
+static size_t PLENS[10];
+
+static uint64_t run_w2(int64_t doc) {
+  uint64_t sum = 0;
+  uint8_t buf[64];
+  size_t n = 0;
+
+  sum += anjson_path_u64(doc, (const uint8_t *)PATHS[0], PLENS[0], 0);
+  n = 0;
+  if (anjson_path_string(doc, (const uint8_t *)PATHS[1], PLENS[1], buf,
+                         sizeof buf, &n) == ANJSON_OK) {
+    sum += (uint64_t)n;
+  }
+  if (anjson_path_bool(doc, (const uint8_t *)PATHS[2], PLENS[2], false)) {
+    sum += 1;
+  }
+  if (anjson_path_f64(doc, (const uint8_t *)PATHS[3], PLENS[3], 0.0) > 52.0) {
+    sum += 1;
+  }
+  int64_t len5 = anjson_path_len(doc, (const uint8_t *)PATHS[4], PLENS[4]);
+  if (len5 >= 0) sum += (uint64_t)len5;
+  sum += anjson_path_type(doc, (const uint8_t *)PATHS[5], PLENS[5]);
+  sum += anjson_path_u64(doc, (const uint8_t *)PATHS[6], PLENS[6], 0);
+  int64_t len8 = anjson_path_len(doc, (const uint8_t *)PATHS[7], PLENS[7]);
+  if (len8 >= 0) sum += (uint64_t)len8;
+  sum += anjson_path_u64(doc, (const uint8_t *)PATHS[8], PLENS[8], 0);
+  n = 0;
+  if (anjson_path_string(doc, (const uint8_t *)PATHS[9], PLENS[9], buf,
+                         sizeof buf, &n) == ANJSON_OK) {
+    sum += (uint64_t)n;
+  }
+  return sum;
+}
+
+int main(int argc, char **argv) {
+  if (argc < 3) return 2;
+  const char *workload = argv[1];
+  const char *path = argv[2];
+  uint64_t iters = argc > 3 ? strtoull(argv[3], NULL, 10) : 1000;
+  uint64_t warm = argc > 4 ? strtoull(argv[4], NULL, 10) : 50;
+  uint64_t rounds = argc > 5 ? strtoull(argv[5], NULL, 10) : 5;
+  int use_w2 = 0;
+  if (strcmp(workload, "w2") == 0) use_w2 = 1;
+  else if (strcmp(workload, "w1") != 0 && strcmp(workload, "w3") != 0) return 2;
+
+  for (size_t i = 0; i < 10; i++) PLENS[i] = strlen(PATHS[i]);
+
+  FILE *f = fopen(path, "rb");
+  if (!f) return 3;
+  if (fseek(f, 0, SEEK_END) != 0) return 4;
+  long sz = ftell(f);
+  if (sz < 0) return 4;
+  if (fseek(f, 0, SEEK_SET) != 0) return 4;
+  uint8_t *buf = (uint8_t *)malloc((size_t)sz ? (size_t)sz : 1);
+  if (!buf) return 5;
+  if (sz > 0 && fread(buf, 1, (size_t)sz, f) != (size_t)sz) return 6;
+  fclose(f);
+
+  for (uint64_t i = 0; i < warm; i++) {
+    size_t err = 0;
+    int64_t doc = anjson_parse(buf, (size_t)sz, &err);
+    if (doc > 0) {
+      if (use_w2) (void)run_w2(doc);
+      anjson_free(doc);
+    }
+  }
+
+  for (uint64_t r = 0; r < rounds; r++) {
+    uint64_t ok = 0, chk = 0;
+    uint64_t t0 = now_ns();
+    for (uint64_t i = 0; i < iters; i++) {
+      size_t err = 0;
+      int64_t doc = anjson_parse(buf, (size_t)sz, &err);
+      if (doc > 0) {
+        if (use_w2) chk += run_w2(doc);
+        ok++;
+        anjson_free(doc);
+      }
+    }
+    uint64_t t1 = now_ns();
+    printf("%llu\n", (unsigned long long)(t1 - t0));
+    if (r + 1 == rounds) {
+      printf("%llu\n%llu\n", (unsigned long long)ok,
+             (unsigned long long)(use_w2 ? chk : ok));
+    }
+  }
+  free(buf);
+  return 0;
+}

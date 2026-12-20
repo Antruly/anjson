@@ -13,7 +13,7 @@ BENCH_ANL := tests/bench/json/bench.anl \
              tests/bench/json/bench_query_inproc.anl \
              tests/bench/json/bench_valid_inproc.anl
 
-.PHONY: all check build test parity smoke bench lib capi-test clean
+.PHONY: all check build test parity smoke bench bench-cabi lib capi-test clean
 
 all: build
 
@@ -62,6 +62,9 @@ bench: prepare
 	python3 tests/bench/bench_dom_parity.py
 	python3 tests/bench/bench_json_dimensions.py
 	python3 tests/bench/bench_json.py
+
+bench-cabi: lib prepare
+	python3 tests/bench/bench_cabi_ffi.py
 
 clean:
 	rm -rf $(BUILD)

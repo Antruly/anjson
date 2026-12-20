@@ -1,0 +1,83 @@
+(anlbind 1
+  (id bench.anjson)
+  (target "x86_64-unknown-linux-gnu")
+  (c-abi sysv-amd64-v1)
+  (library
+    (runtime-name "libanjson.so")
+    (link-name "anjson"))
+  (functions
+    (fn parse
+      (symbol "anjson_parse")
+      (params
+        (data (ptr-const c-uchar))
+        (len c-size)
+        (error_offset (ptr c-size)))
+      (ret c-int64)
+      (effects alloc)
+      (unwind none))
+    (fn free
+      (symbol "anjson_free")
+      (params (doc c-int64))
+      (ret c-void)
+      (effects alloc)
+      (unwind none))
+    (fn path_u64
+      (symbol "anjson_path_u64")
+      (params
+        (doc c-int64)
+        (path (ptr-const c-uchar))
+        (path_len c-size)
+        (fallback c-uint64))
+      (ret c-uint64)
+      (effects alloc)
+      (unwind none))
+    (fn path_len
+      (symbol "anjson_path_len")
+      (params
+        (doc c-int64)
+        (path (ptr-const c-uchar))
+        (path_len c-size))
+      (ret c-int64)
+      (effects alloc)
+      (unwind none))
+    (fn path_type
+      (symbol "anjson_path_type")
+      (params
+        (doc c-int64)
+        (path (ptr-const c-uchar))
+        (path_len c-size))
+      (ret c-uint32)
+      (effects alloc)
+      (unwind none))
+    (fn path_f64
+      (symbol "anjson_path_f64")
+      (params
+        (doc c-int64)
+        (path (ptr-const c-uchar))
+        (path_len c-size)
+        (fallback c-double))
+      (ret c-double)
+      (effects alloc)
+      (unwind none))
+    (fn path_bool
+      (symbol "anjson_path_bool")
+      (params
+        (doc c-int64)
+        (path (ptr-const c-uchar))
+        (path_len c-size)
+        (fallback c-bool))
+      (ret c-bool)
+      (effects alloc)
+      (unwind none))
+    (fn path_string
+      (symbol "anjson_path_string")
+      (params
+        (doc c-int64)
+        (path (ptr-const c-uchar))
+        (path_len c-size)
+        (out (ptr c-uchar))
+        (cap c-size)
+        (out_len (ptr c-size)))
+      (ret c-int64)
+      (effects alloc)
+      (unwind none))))

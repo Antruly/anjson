@@ -1,0 +1,130 @@
+(anl 1
+  (module bench.cabi.anjson_direct)
+  (import "../../../src/anjson.anl"
+    (only parse_result free_handle path_u64 path_string path_bool path_f64
+          path_len path_type))
+  (import "fs.anl" (only read_file))
+  (import "io.anl" (only println_u64))
+  (import "time.anl" (only monotonic_ns))
+  (import "args.anl" (only get))
+  (import "string.anl" (only parse_u64_or equals))
+
+  (fn parse_doc
+    (params (data string))
+    (ret i64) (effects alloc)
+    (let res (call parse_result data))
+    (let h (const i64 0))
+    (set h (match res
+      (ok dh) dh
+      (err off) (do (drop off) (const i64 0))))
+    (return h))
+
+  (fn main
+    (params)
+    (ret u32)
+    (effects io alloc)
+    (let workload (call get (const u64 0)))
+    (let file (call get (const u64 1)))
+    (let iters (call parse_u64_or (call get (const u64 2)) (const u64 1000)))
+    (let warm (call parse_u64_or (call get (const u64 3)) (const u64 50)))
+    (let rounds (call parse_u64_or (call get (const u64 4)) (const u64 5)))
+    (let is_w2 (call equals workload "w2"))
+    (let data (call read_file file))
+
+    (let ok (const u64 0))
+    (let chk (const u64 0))
+
+    (let i (const u64 0))
+    (while (lt i warm) (do
+      (let wdoc (call parse_doc data))
+      (if (gt wdoc (const i64 0)) (do
+        (if is_w2 (do
+          (let wq1 (call path_u64 wdoc "items/123/id" (const u64 0)))
+          (let wq2 (call path_string wdoc "items/7/name" "x"))
+          (let wq3 (call path_bool wdoc "items/12/active" (const bool false)))
+          (let wq4 (call path_f64 wdoc "items/42/score" (const f64 0.0)))
+          (let wq5 (call path_len wdoc "items"))
+          (let wq6 (call path_type wdoc "items/5/meta/ok"))
+          (let wq7 (call path_u64 wdoc "items/100/meta/x" (const u64 0)))
+          (let wq8 (call path_len wdoc "items/5/tags"))
+          (let wq9 (call path_u64 wdoc "count" (const u64 0)))
+          (let wq10 (call path_string wdoc "items/249/meta/note" "x"))
+          (set chk (add chk wq1))
+          (set chk (add chk (cast wrap u64 (str.len wq2))))
+          (set chk (add chk (select wq3 (const u64 1) (const u64 0))))
+          (set chk (add chk
+            (select (gt wq4 (const f64 52.0)) (const u64 1) (const u64 0))))
+          (if (ge wq5 (const i64 0)) (do
+            (set chk (add chk (cast wrap u64 wq5)))) (do))
+          (set chk (add chk (cast wrap u64 wq6)))
+          (set chk (add chk wq7))
+          (if (ge wq8 (const i64 0)) (do
+            (set chk (add chk (cast wrap u64 wq8)))) (do))
+          (set chk (add chk wq9))
+          (set chk (add chk (cast wrap u64 (str.len wq10))))) (do))
+        (set ok (add ok (const u64 1)))
+        (call free_handle wdoc)) (do))
+      (set i (add i (const u64 1)))))
+
+    (if is_w2
+      (do
+        (let rr (const u64 0))
+        (while (lt rr rounds) (do
+          (set ok (const u64 0))
+          (set chk (const u64 0))
+          (let t0 (call monotonic_ns))
+          (let j (const u64 0))
+          (while (lt j iters) (do
+            (let doc (call parse_doc data))
+            (if (gt doc (const i64 0)) (do
+              (let q1 (call path_u64 doc "items/123/id" (const u64 0)))
+              (let q2 (call path_string doc "items/7/name" "x"))
+              (let q3 (call path_bool doc "items/12/active" (const bool false)))
+              (let q4 (call path_f64 doc "items/42/score" (const f64 0.0)))
+              (let q5 (call path_len doc "items"))
+              (let q6 (call path_type doc "items/5/meta/ok"))
+              (let q7 (call path_u64 doc "items/100/meta/x" (const u64 0)))
+              (let q8 (call path_len doc "items/5/tags"))
+              (let q9 (call path_u64 doc "count" (const u64 0)))
+              (let q10 (call path_string doc "items/249/meta/note" "x"))
+              (set chk (add chk q1))
+              (set chk (add chk (cast wrap u64 (str.len q2))))
+              (set chk (add chk (select q3 (const u64 1) (const u64 0))))
+              (set chk (add chk
+                (select (gt q4 (const f64 52.0)) (const u64 1) (const u64 0))))
+              (if (ge q5 (const i64 0)) (do
+                (set chk (add chk (cast wrap u64 q5)))) (do))
+              (set chk (add chk (cast wrap u64 q6)))
+              (set chk (add chk q7))
+              (if (ge q8 (const i64 0)) (do
+                (set chk (add chk (cast wrap u64 q8)))) (do))
+              (set chk (add chk q9))
+              (set chk (add chk (cast wrap u64 (str.len q10))))
+              (set ok (add ok (const u64 1)))
+              (call free_handle doc)) (do))
+            (set j (add j (const u64 1)))))
+          (let t1 (call monotonic_ns))
+          (call println_u64 (sub t1 t0))
+          (set rr (add rr (const u64 1)))))
+        (const unit))
+      (do
+        (let rr_else (const u64 0))
+        (while (lt rr_else rounds) (do
+          (set ok (const u64 0))
+          (let t0_else (call monotonic_ns))
+          (let j_else (const u64 0))
+          (while (lt j_else iters) (do
+            (let doc_else (call parse_doc data))
+            (if (gt doc_else (const i64 0)) (do
+              (set ok (add ok (const u64 1)))
+              (call free_handle doc_else)) (do))
+            (set j_else (add j_else (const u64 1)))))
+          (let t1_else (call monotonic_ns))
+          (call println_u64 (sub t1_else t0_else))
+          (set rr_else (add rr_else (const u64 1)))))
+        (const unit)))
+
+    (if (not is_w2) (do (set chk ok)) (do))
+    (call println_u64 ok)
+    (call println_u64 chk)
+    (return (const u32 0))))
