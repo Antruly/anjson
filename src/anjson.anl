@@ -1500,21 +1500,21 @@
           (let rn (call parse_number_node_fast s nh pos slen c pkey_off))
           (if (lt rn (const i64 0)) (do (return (const i64 -2))) (do))
           (set res rn)) (do
-          (if (eq c (const u8 123)) (do
-            (let nidx_o (call node_total nh))
-            (call push_node4_u nh (const u32 7) pkey_off
-                  (cast wrap u32 cur_state)
-                  (cast wrap u32 (add cur_count (const u64 1))))
-            (set cur_state (bor (cast wrap u64 nidx_o) (const u64 2147483648)))
-            (set cur_count (const u64 0))
-            (set close_ch (const u8 125))
-            (set pkey_off (const u32 0))
-            (set pos (add pos (const u64 1)))
-            (if (ge pos slen) (do (return (const i64 -2))) (do))
-            (set c (cast wrap u8 (str.byte_at_unchecked s pos)))
-            (if (eq c close_ch) (do (return (const i64 -2))) (do))
-            (continue)) (do
-            (if (eq c (const u8 91)) (do
+          (if (eq (band c (const u8 223)) (const u8 91)) (do
+            (if (eq c (const u8 123)) (do
+              (let nidx_o (call node_total nh))
+              (call push_node4_u nh (const u32 7) pkey_off
+                    (cast wrap u32 cur_state)
+                    (cast wrap u32 (add cur_count (const u64 1))))
+              (set cur_state (bor (cast wrap u64 nidx_o) (const u64 2147483648)))
+              (set cur_count (const u64 0))
+              (set close_ch (const u8 125))
+              (set pkey_off (const u32 0))
+              (set pos (add pos (const u64 1)))
+              (if (ge pos slen) (do (return (const i64 -2))) (do))
+              (set c (cast wrap u8 (str.byte_at_unchecked s pos)))
+              (if (eq c close_ch) (do (return (const i64 -2))) (do))
+              (continue)) (do
               (let nidx_a (call node_total nh))
               (call push_node4_u nh (const u32 6) pkey_off
                     (cast wrap u32 cur_state)
@@ -1533,10 +1533,10 @@
                 (if (ge pos slen) (do (return (const i64 -2))) (do))
                 (set c (cast wrap u8 (str.byte_at_unchecked s pos)))
                 (if (eq c close_ch) (do (return (const i64 -2))) (do))
-                (continue)))) (do
-              (let rsc (call parse_scalar_native_fast s nh pos slen c pkey_off))
-              (if (lt rsc (const i64 0)) (do (return (const i64 -2))) (do))
-              (set res rsc)))))))))
+                (continue)))))) (do
+            (let rsc (call parse_scalar_native_fast s nh pos slen c pkey_off))
+            (if (lt rsc (const i64 0)) (do (return (const i64 -2))) (do))
+            (set res rsc)))))))
       (set pos (cast wrap u64 res))
       (if (ge pos slen) (do (return (const i64 -2))) (do))
       (set c (cast wrap u8 (str.byte_at_unchecked s pos)))
