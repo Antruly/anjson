@@ -68,6 +68,14 @@ DOM read paths are pure AnLang over Core `str.*`, `simd.*`, `bytes.*` and
   `path_bool(h i64, path string, fallback bool) -> bool`,
   `path_string(h i64, path string, fallback string) -> string` — typed lookup
   with fallback on missing/mismatched nodes.
+- Node-level API (used by the yyjson-compatible C subset): `node_count_of(h)`,
+  `node_root_of(h)`, `node_kind(h, idx)` (0 invalid, 1 null, 2 bool, 3 int,
+  4 real, 5 string, 6 array, 7 object), `node_is_signed(h, idx)` (true for
+  negative integers including `-0`), `node_str_escaped(h, idx)`,
+  `node_len(h, idx)`, `node_bool`, `node_u64`, `node_i64`, `node_f64`,
+  `node_string`, `node_child_key(h, obj_idx, key)` (exact decoded-key bytes,
+  returns value node index or `-1`), and `node_child_index(h, arr_idx, idx)`
+  (returns child node index or `-1`).
 - Paths are `/`-separated: consecutive `/` are skipped, the empty path is the
   root, array segments must be all decimal digits (`0` is accepted, leading zeros
   are rejected), and object lookup uses the first matching key.
@@ -89,9 +97,10 @@ DOM read paths are pure AnLang over Core `str.*`, `simd.*`, `bytes.*` and
 
 ## Full export list
 
-All declarations currently exported by `(module anjson)` (kept identical to the
-original `std.json` interface). The first group is the intended public surface;
-the remaining names are lower-level helpers that remain importable for
+All declarations currently exported by `(module anjson)` (a superset of the
+original `std.json` interface). The first group is the intended public surface,
+including the node-level API added for the yyjson-compatible subset; the
+remaining names are lower-level helpers that remain importable for
 compatibility.
 
 ```text
@@ -120,6 +129,19 @@ compatibility.
 (fn path_f64 (h i64) (path string) (fallback f64) (ret f64) (effects alloc))
 (fn path_bool (h i64) (path string) (fallback bool) (ret bool) (effects alloc))
 (fn path_string (h i64) (path string) (fallback string) (ret string) (effects alloc))
+(fn node_count_of (h i64) (ret i64) (effects alloc))
+(fn node_root_of (h i64) (ret i64) (effects alloc))
+(fn node_kind (h i64) (idx i64) (ret u32) (effects alloc))
+(fn node_is_signed (h i64) (idx i64) (ret bool) (effects alloc))
+(fn node_str_escaped (h i64) (idx i64) (ret bool) (effects alloc))
+(fn node_len (h i64) (idx i64) (ret i64) (effects alloc))
+(fn node_bool (h i64) (idx i64) (ret bool) (effects alloc))
+(fn node_u64 (h i64) (idx i64) (ret u64) (effects alloc))
+(fn node_i64 (h i64) (idx i64) (ret i64) (effects alloc))
+(fn node_f64 (h i64) (idx i64) (ret f64) (effects alloc))
+(fn node_string (h i64) (idx i64) (ret string) (effects alloc))
+(fn node_child_key (h i64) (obj_idx i64) (key string) (ret i64) (effects alloc))
+(fn node_child_index (h i64) (arr_idx i64) (idx u64) (ret i64) (effects alloc))
 ```
 
 

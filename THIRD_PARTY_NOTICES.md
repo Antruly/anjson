@@ -25,6 +25,17 @@ absent. The hand-written C controls (`bench_c_valid.c`, `bench_c_ops.c`) and
 the source snippets in `tests/bench/json/` are part of this repository under
 the MIT License.
 
+## Interface-compatibility reference (no source distributed)
+
+`compat/yyjson/yyjson.h` and `compat/yyjson/src/compat.anl` implement a
+read/query subset whose function names, type constants, prototypes and semantics
+follow yyjson 0.13.0 (Copyright (c) 2020 YaoYuan, MIT License,
+<https://github.com/ibireme/yyjson>). The implementation is independent AnLang
+code and the header is a hand-written subset; no yyjson source files are
+vendored or distributed in this repository. See
+[`compat/yyjson/README.md`](compat/yyjson/README.md) for the supported subset
+and known differences.
+
 ## Build and test tooling
 
 Not distributed with this repository:

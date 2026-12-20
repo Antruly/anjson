@@ -45,9 +45,11 @@ jobs:
                        "SECURITY.md", "CODE_OF_CONDUCT.md", "GOVERNANCE.md",
                        "DISCLAIMER.md", "AGENTS.md", "THIRD_PARTY_NOTICES.md",
                        "CHANGELOG.md", "docs/API.md", "docs/BENCHMARKS.md",
-                       "docs/C_API.md", "include/anjson.h"]:
+                       "docs/C_API.md", "docs/YYJSON_COMPAT.md",
+                       "include/anjson.h", "compat/yyjson/yyjson.h",
+                       "compat/yyjson/README.md"]:
               assert (root / name).is_file() and (root / name).stat().st_size > 0, f"missing {name}"
-          for md in list(root.glob("*.md")) + list((root / "docs").glob("*.md")):
+          for md in list(root.glob("*.md")) + list((root / "docs").glob("*.md")) + [root / "compat/yyjson/README.md"]:
               text = md.read_text()
               for target in re.findall(r"\]\(([^)#\s]+)(?:#[^)]*)?\)", text):
                   if target.startswith(("http://", "https://", "mailto:")):

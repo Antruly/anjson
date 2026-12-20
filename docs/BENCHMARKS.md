@@ -43,7 +43,9 @@ make bench
 `make bench-cabi` (not part of `make bench` or CI; it rebuilds the shared
 library and compiles several native programs) runs
 `tests/bench/bench_cabi_ffi.py` for the C ABI / FFI overhead benchmark described
-below.
+below. `make bench-yyjson-compat` compiles one subset-only C query program
+against reference yyjson 0.13.0 and `build/libanjson_yyjson.so`; results and
+protocol are in [`YYJSON_COMPAT.md`](YYJSON_COMPAT.md).
 
 Artifacts are written under `build/`: `bench_dom_parity.json`,
 `bench_json_dimensions.json`, `bench_cabi_ffi.json`, and the temporary

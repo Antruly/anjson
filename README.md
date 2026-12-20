@@ -65,9 +65,12 @@ make check                 # static check of the library, C ABI wrapper and harn
 make build                 # build the smoke program
 make lib                   # build the C ABI shared library (build/libanjson.so)
 make capi-test             # run the C ABI ctypes and C11 smoke tests
+make yyjson-compat         # build the yyjson-compatible subset (build/libanjson_yyjson.so)
+make yyjson-compat-test    # run the yyjson-compat C11 smoke test and symbol check
 make test                  # check/build + parity (113 cases) + all smoke suites + capi-test
 make bench                 # DOM/validation/query/writer benchmarks (yyjson optional)
 make bench-cabi            # C ABI / FFI overhead benchmark (rebuilds lib; not in CI)
+make bench-yyjson-compat   # same C program vs reference yyjson (needs yyjson source)
 ```
 
 Toolchain overrides:
@@ -107,7 +110,8 @@ Minimal program:
   `i64_literal`, `bool_literal`, `null_literal`, `validate`, `valid`,
   `minify_or`, `pretty_or`.
 - **DOM:** `parse_result -> doc_result`, `free_handle`, `value_type`,
-  `path_type`, `path_len`, `path_u64/i64/f64/bool/string`.
+  `path_type`, `path_len`, `path_u64/i64/f64/bool/string`, plus the node-level
+  `node_*` accessors used by the yyjson-compatible C subset.
 - **JSON Pointer (RFC 6901):** `pointer_escape`, `pointer_unescape_or`,
   `pointer_join_or`.
 
@@ -198,6 +202,42 @@ external calls if using multiple threads; current output is Linux ELF x86-64.
 The full API table, error/type codes and examples are in
 [`docs/C_API.md`](docs/C_API.md).
 
+### yyjson-compatible subset
+
+[`compat/yyjson/yyjson.h`](compat/yyjson/yyjson.h) plus
+`build/libanjson_yyjson.so` (`make yyjson-compat`) provide a source-level
+read/query subset of yyjson 0.13.0: 33 exported C symbols (`yyjson_read` with
+`YYJSON_READ_NOFLAG`, document/root, object/array lookup and sizes, type
+predicates, scalar getters, string equality). `yyjson_doc`/`yyjson_val` are
+opaque; non-zero read flags, iterators, mutable/writer/Pointer APIs, allocator
+hooks and direct struct-field access are not supported in v0. `yyjson_get_str`
+lazily caches a NUL-terminated copy per value and node pointers are
+document-owned proxies.
+
+```sh
+make yyjson-compat-test
+cc -std=c11 -O2 -Icompat/yyjson app.c -Lbuild -lanjson_yyjson \
+   -Wl,-rpath,'$ORIGIN' -lm -o app
+make bench-yyjson-compat
+```
+
+The same subset-only C program (`tests/bench/cabi/yyjson_compat_query.c`) is
+compiled against reference yyjson and the compat library; checksums are
+identical and the recorded 3-pass x 5-round run (`taskset -c 0`, host load
+`[4.97, 4.59, 4.55]`/`[5.13, 4.64, 4.57]`) measured:
+
+| Workload | yyjson min / med ns/op | compat min / med ns/op | compat / yyjson (med) |
+| --- | ---: | ---: | ---: |
+| W1 34KB parse + query | 34917.5 / 35987.0 | 30118.5 / 30288.0 | 0.842x |
+| W2 5MB parse + traverse/query | 2861553.1 / 2936532.9 | 1567973.6 / 1594206.4 | 0.543x |
+
+The compat library was faster on this run, but this is not a pure parser
+comparison (different DOM/query implementations, compat built with the default
+baseline profile, background load). See
+[`docs/YYJSON_COMPAT.md`](docs/YYJSON_COMPAT.md) and
+[`compat/yyjson/README.md`](compat/yyjson/README.md) for the supported subset,
+known differences, attribution and limitations.
+
 ## Benchmarks
 
 Measured on Linux x86_64 (Intel Core Ultra 5 125H, clang 18.1.3, CPU pinned
@@ -254,7 +294,8 @@ Pre-1.0 and under active development. All suites pass on Linux x86_64 with the
 pinned AnLang toolchain snapshot: 113-case native/interpreter parity
 (`deep=2000/10000`, `reuse=1000`, ASan leak checks), smoke suites for escaping,
 query paths, writers, unescaping and JSON Pointer, the C ABI ctypes/C11 smoke
-tests (`make capi-test`), and the benchmark harnesses.
+tests (`make capi-test`), the yyjson-compat C11 smoke test
+(`make yyjson-compat-test`), and the benchmark harnesses.
 Known limitations and missing compiler primitives are discussed in
 [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
@@ -263,6 +304,10 @@ Known limitations and missing compiler primitives are discussed in
 - [`docs/API.md`](docs/API.md) — API reference and full export list.
 - [`docs/C_API.md`](docs/C_API.md) — C ABI header, error codes, ownership and
   C/Python examples.
+- [`docs/YYJSON_COMPAT.md`](docs/YYJSON_COMPAT.md) — yyjson-compatible API
+  subset, differences, attribution and benchmark.
+- [`compat/yyjson/README.md`](compat/yyjson/README.md) — compat header/library
+  usage and supported subset.
 - [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) — benchmark inputs, protocol, raw
   results and C-control setup.
 - [`CONTRIBUTING.md`](CONTRIBUTING.md), [`GOVERNANCE.md`](GOVERNANCE.md),
@@ -275,5 +320,6 @@ Known limitations and missing compiler primitives are discussed in
 
 [MIT](LICENSE) © 2026 zhuweiye. See
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md): yyjson is used only as an
-external development comparison reference and is not distributed in this
+external development comparison reference; the yyjson-compatible subset is an
+independent implementation and yyjson source is not distributed in this
 repository.

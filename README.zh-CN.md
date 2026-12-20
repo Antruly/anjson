@@ -53,9 +53,12 @@ make check                 # 静态检查库、C ABI 包装层与基准 harness
 make build                 # 构建 smoke 程序
 make lib                   # 构建 C ABI 动态库（build/libanjson.so）
 make capi-test             # 运行 C ABI 的 ctypes 与 C11 smoke 测试
+make yyjson-compat         # 构建 yyjson 兼容子集动态库（build/libanjson_yyjson.so）
+make yyjson-compat-test    # 运行 yyjson 兼容子集 C11 smoke 与符号检查
 make test                  # check/build + parity（113 用例）+ 全部 smoke + capi-test
 make bench                 # DOM/校验/查询/写入基准（yyjson 可选）
 make bench-cabi            # C ABI / FFI 开销基准（重建 lib；不加入 CI）
+make bench-yyjson-compat   # 同一 C 程序对比真 yyjson（需 yyjson 源码）
 ```
 
 工具链覆盖：
@@ -94,7 +97,8 @@ JSON_LIBS_DIR ?= /home/zwy/projects/anjson-refs
 - **写入/校验**：`escape`、`quote`、`unescape_or`、`u64_literal`、`i64_literal`、
   `bool_literal`、`null_literal`、`validate`、`valid`、`minify_or`、`pretty_or`。
 - **DOM**：`parse_result -> doc_result`、`free_handle`、`value_type`、`path_type`、
-  `path_len`、`path_u64/i64/f64/bool/string`。
+  `path_len`、`path_u64/i64/f64/bool/string`，以及 yyjson 兼容 C 子集使用的
+  `node_*` 节点级访问器。
 - **JSON Pointer（RFC 6901）**：`pointer_escape`、`pointer_unescape_or`、
   `pointer_join_or`。
 
@@ -179,6 +183,37 @@ lib.anjson_free(doc)
 调用时需外部同步；当前产物仅支持 Linux ELF x86-64。完整 API 表、错误码/类型码与
 示例见 [`docs/C_API.md`](docs/C_API.md)。
 
+### yyjson 兼容子集
+
+[`compat/yyjson/yyjson.h`](compat/yyjson/yyjson.h) 与
+`build/libanjson_yyjson.so`（`make yyjson-compat`）提供 yyjson 0.13.0 常用的
+读/查询源码级兼容子集：33 个导出 C 符号（`yyjson_read` 仅接受
+`YYJSON_READ_NOFLAG`、文档/根、对象/数组查询与长度、类型谓词、标量 getter、字符串
+相等）。`yyjson_doc`/`yyjson_val` 为不透明类型；非 0 flag、迭代器、可变文档/写入器/
+JSON Pointer、allocator 钩子与直接字段访问均不在 v0 范围内。`yyjson_get_str`
+首次访问时为每个值惰性缓存 NUL 结尾副本，节点指针为文档持有的 proxy。
+
+```sh
+make yyjson-compat-test
+cc -std=c11 -O2 -Icompat/yyjson app.c -Lbuild -lanjson_yyjson \
+   -Wl,-rpath,'$ORIGIN' -lm -o app
+make bench-yyjson-compat
+```
+
+同一份仅使用该子集的 C 程序（`tests/bench/cabi/yyjson_compat_query.c`）分别链接真
+yyjson 与兼容库，checksum 完全一致；记录的一次 3 轮 × 5 次运行（`taskset -c 0`，主机
+负载 `[4.97, 4.59, 4.55]`/`[5.13, 4.64, 4.57]`）结果为：
+
+| 负载 | yyjson min / med ns/op | 兼容库 min / med ns/op | 兼容库 / yyjson（中位） |
+| --- | ---: | ---: | ---: |
+| W1 34KB 解析+查询 | 34917.5 / 35987.0 | 30118.5 / 30288.0 | 0.842x |
+| W2 5MB 解析+遍历/查询 | 2861553.1 / 2936532.9 | 1567973.6 / 1594206.4 | 0.543x |
+
+本次运行兼容库更快，但这不是纯解析器对比（DOM/查询实现不同、兼容库使用默认
+baseline 口径构建、主机存在后台负载）。支持子集、已知差异、归属与限制见
+[`docs/YYJSON_COMPAT.md`](docs/YYJSON_COMPAT.md) 与
+[`compat/yyjson/README.md`](compat/yyjson/README.md)。
+
 ## 基准测试
 
 测量环境：Linux x86_64（Intel Core Ultra 5 125H，clang 18.1.3，`taskset -c 0`
@@ -225,13 +260,16 @@ AnLang、C（clang/gcc）、C++（clang++/g++）、Python 通过；Rust 在该�
 Pre-1.0，仍在开发中。在 Linux x86_64 与固定 AnLang 工具链快照下全部套件通过：
 113 用例原生/解释器一致性（`deep=2000/10000`、`reuse=1000`、ASan 泄漏检查）、转义/
 查询路径/写入/反转义/JSON Pointer smoke、C ABI 的 ctypes/C11 smoke
-（`make capi-test`），以及基准 harness。已知限制与编译器原语缺口见
+（`make capi-test`）、yyjson 兼容子集 C11 smoke（`make yyjson-compat-test`），
+以及基准 harness。已知限制与编译器原语缺口见
 [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md)。
 
 ## 文档
 
 - [`docs/API.md`](docs/API.md) — API 参考与完整导出列表。
 - [`docs/C_API.md`](docs/C_API.md) — C ABI 头文件、错误码、所有权与 C/Python 示例。
+- [`docs/YYJSON_COMPAT.md`](docs/YYJSON_COMPAT.md) — yyjson 兼容子集、差异、归属与基准。
+- [`compat/yyjson/README.md`](compat/yyjson/README.md) — 兼容头/库用法与支持子集。
 - [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) — 基准输入、协议、结果与 C 对照配置。
 - [`CONTRIBUTING.md`](CONTRIBUTING.md)、[`GOVERNANCE.md`](GOVERNANCE.md)、
   [`SECURITY.md`](SECURITY.md)、[`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md)、
@@ -241,4 +279,4 @@ Pre-1.0，仍在开发中。在 Linux x86_64 与固定 AnLang 工具链快照下
 ## 许可证
 
 [MIT](LICENSE) © 2026 zhuweiye。见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)：
-yyjson 仅作为外部开发对照参考，不随本仓库分发。
+yyjson 仅作为外部开发对照参考；yyjson 兼容子集为独立实现，本仓库不分发 yyjson 源码。

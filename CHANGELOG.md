@@ -33,6 +33,21 @@ Entries are generated from conventional commit subjects.
 
 ### Added
 
+- yyjson-compatible C API read/query subset (`compat/yyjson/yyjson.h`,
+  `compat/yyjson/src/compat.anl`, `build/libanjson_yyjson.so`): 33 plain C
+  symbols matching yyjson 0.13.0 names, constants, prototypes and semantics for
+  `yyjson_read` (`YYJSON_READ_NOFLAG` only), document/root, object/array lookup
+  and sizes, type predicates, scalar getters and string equality; document-owned
+  proxy values and lazily cached NUL-terminated strings; node-level API added
+  to `src/anjson.anl` and negative-zero integer subtype marker. Build with
+  `make yyjson-compat` and test with `make yyjson-compat-test` (C11 smoke test
+  plus exported-symbol check), wired into CI with the C ABI tests.
+- Same-source yyjson compatibility benchmark (`tests/bench/bench_yyjson_compat.py`,
+  `tests/bench/cabi/yyjson_compat_query.c`, `make bench-yyjson-compat`) that
+  compiles one subset-only C program against reference yyjson 0.13.0 and the
+  compat library, asserts identical checksums, and reports 3x5 min/median ns/op
+  on the 34KB and 5MB fixtures; documented in `docs/YYJSON_COMPAT.md` and
+  `compat/yyjson/README.md`.
 - C ABI / FFI overhead benchmark (`tests/bench/bench_cabi_ffi.py`,
   `tests/bench/cabi/`, `make bench-cabi`): a four-way comparison of C and
   AnLang calling the anjson C ABI and yyjson (native inline API, N-API-style

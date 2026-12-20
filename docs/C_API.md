@@ -329,18 +329,34 @@ wrapper without code generation. `make bench-cabi` runs the complete four-way
 [`BENCHMARKS.md`](BENCHMARKS.md); the bridge pattern for C libraries whose API
 is mostly header-inline functions (yyjson) is in `tests/bench/cabi/yyjson_bridge.c`.
 
-## Can anjson export a yyjson-compatible C interface?
+## yyjson-compatible C API subset
 
-Function-level compatibility is possible as an explicit compatibility shim:
-ordinary exported symbols with matching names and signatures (`yyjson_read`,
-`yyjson_doc_free`, `yyjson_doc_get_root`, `yyjson_obj_get`, `yyjson_arr_get`,
-typed getters, ...) could be exported and backed by anjson. A source-level
-drop-in replacement for `yyjson.h` is not practical or worthwhile: the header
-exposes many `yyjson_api_inline` functions and macros that read `yyjson_val`
-fields and flags directly, so replacement would require replicating yyjson's
-value structure layout and internal invariants. The recommended path is to keep
-anjson's independent C API (above), or add a small optional compat shim for the
-common function-level API only.
+A source-level compatible **read/query subset** of yyjson 0.13.0 is provided by
+[`compat/yyjson/yyjson.h`](../compat/yyjson/yyjson.h) and
+`compat/yyjson/src/compat.anl`, built as `build/libanjson_yyjson.so`:
+
+```sh
+make yyjson-compat         # builds build/libanjson_yyjson.so
+make yyjson-compat-test    # C11 smoke test + exported-symbol check
+make bench-yyjson-compat   # same C program vs reference yyjson (if available)
+cc -std=c11 -O2 -Icompat/yyjson app.c -Lbuild -lanjson_yyjson \
+   -Wl,-rpath,'$ORIGIN' -lm -o app
+```
+
+The subset exports 33 plain C symbols with yyjson names and semantics
+(`yyjson_read` with `YYJSON_READ_NOFLAG`, `yyjson_doc_free`,
+`yyjson_doc_get_root`, object/array lookup and sizes, type predicates, scalar
+getters and `yyjson_equals_str`/`yyjson_equals_strn`). `yyjson_doc` and
+`yyjson_val` are opaque, so this is a source-level subset rather than a full
+header/ABI replacement: flags other than 0, iterators, mutable documents, the
+writer, JSON Pointer/Patch, allocator hooks, direct struct-field access and
+`yyjson_read_opts`/`yyjson_read_file` are not supported in v0.
+
+The implementation uses document-owned proxy values and lazily cached
+NUL-terminated strings. `yyjson_get_str` therefore copies a large string on
+first access per value; see [`YYJSON_COMPAT.md`](YYJSON_COMPAT.md) for the
+supported surface, known differences from yyjson 0.13.0, attribution and the
+same-source benchmark comparison.
 
 ## Implementation notes
 
@@ -380,6 +396,10 @@ common function-level API only.
 
 ## Limitations
 
+- The yyjson-compatible interface is an opaque read/query subset in
+  `compat/yyjson/` (see [`YYJSON_COMPAT.md`](YYJSON_COMPAT.md)), not a full
+  yyjson ABI; use the native `anjson.h` API for byte-buffer strings, minify and
+  validation.
 - Only Linux ELF x86-64 is currently supported by `anlangc build --shared`;
   Windows/macOS export support depends on the AnLang toolchain.
 - The library exposes only byte-buffer strings, scalar lookups and the
