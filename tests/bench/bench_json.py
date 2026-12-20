@@ -88,7 +88,8 @@ def bench(name, compile_cmd, run_cmd, exe=None, expected=None, env=None):
 
 # AnLang validation benchmark
 def compile_uv():
-    d, p = run([str(ANLANG), "build", str(BENCH / "bench.anl"), "-o", str(tmp / "uv")])
+    d, p = run([str(ANLANG), "build", str(BENCH / "bench.anl"), "-o", str(tmp / "uv"),
+                "--cpu", "native"])
     return d, p.stdout + p.stderr, p.returncode
 
 
@@ -108,17 +109,18 @@ else:
 
 # AnLang native DOM (pure AnLang parser)
 bench("anlang-native-dom",
-      [str(ANLANG), "build", str(BENCH / "bench_dom.anl"), "-o", str(tmp / "dom_native")],
+      [str(ANLANG), "build", str(BENCH / "bench_dom.anl"), "-o", str(tmp / "dom_native"),
+       "--cpu", "native"],
       [str(tmp / "dom_native")], tmp / "dom_native", expected=DOM_EXPECTED)
 
-bench("C/clang", [clang, "-O2", str(BENCH / "bench.c"), "-o", str(tmp / "c_clang")],
+bench("C/clang", [clang, "-O3", "-march=native", str(BENCH / "bench.c"), "-o", str(tmp / "c_clang")],
       [str(tmp / "c_clang")], tmp / "c_clang")
-bench("C/gcc", [cc, "-O2", str(BENCH / "bench.c"), "-o", str(tmp / "c_gcc")],
+bench("C/gcc", [cc, "-O3", "-march=native", str(BENCH / "bench.c"), "-o", str(tmp / "c_gcc")],
       [str(tmp / "c_gcc")], tmp / "c_gcc")
-bench("C++/clang++", [clangxx, "-O2", "-x", "c++", str(BENCH / "bench.c"),
+bench("C++/clang++", [clangxx, "-O3", "-march=native", "-x", "c++", str(BENCH / "bench.c"),
                       "-o", str(tmp / "cpp_clang")],
       [str(tmp / "cpp_clang")], tmp / "cpp_clang")
-bench("C++/g++", [cxx, "-O2", "-x", "c++", str(BENCH / "bench.c"),
+bench("C++/g++", [cxx, "-O3", "-march=native", "-x", "c++", str(BENCH / "bench.c"),
                   "-o", str(tmp / "cpp_gcc")],
       [str(tmp / "cpp_gcc")], tmp / "cpp_gcc")
 bench("Rust/rustc", [rustc, "-O", str(BENCH / "bench.rs"), "-o", str(tmp / "rs")],

@@ -105,35 +105,62 @@ def main():
     pesc = tmp / "ops_esc.txt"
     pesc.write_bytes(json.dumps(d34.decode())[1:-1].encode("utf-8"))
 
-    # Build AnLang binaries
+    # Build AnLang binaries (main = --cpu native / AVX2; baseline = default)
     q_anl = tmp / "query_anl"
     run_compile([str(ANLANG), "build", str(BENCH / "bench_query_inproc.anl"),
-                 "-o", str(q_anl)])
+                 "-o", str(q_anl), "--cpu", "native"])
+    q_anl_base = tmp / "query_anl_base"
+    run_compile([str(ANLANG), "build", str(BENCH / "bench_query_inproc.anl"),
+                 "-o", str(q_anl_base)])
     dom_anl = tmp / "dom_anl"
     run_compile([str(ANLANG), "build", str(BENCH / "bench_dom_inproc.anl"),
-                 "-o", str(dom_anl)])
+                 "-o", str(dom_anl), "--cpu", "native"])
+    dom_anl_base = tmp / "dom_anl_base"
+    run_compile([str(ANLANG), "build", str(BENCH / "bench_dom_inproc.anl"),
+                 "-o", str(dom_anl_base)])
     ops_anl = tmp / "ops_anl"
     run_compile([str(ANLANG), "build", str(BENCH / "bench_ops_inproc.anl"),
-                 "-o", str(ops_anl)])
+                 "-o", str(ops_anl), "--cpu", "native"])
+    ops_anl_base = tmp / "ops_anl_base"
+    run_compile([str(ANLANG), "build", str(BENCH / "bench_ops_inproc.anl"),
+                 "-o", str(ops_anl_base)])
     c_valid = tmp / "c_valid"
-    run_compile([clang, "-O2", str(BENCH / "bench_c_valid.c"), "-o", str(c_valid)])
+    run_compile([clang, "-O3", "-march=native", str(BENCH / "bench_c_valid.c"),
+                 "-o", str(c_valid)])
+    c_valid_base = tmp / "c_valid_base"
+    run_compile([clang, "-O2", str(BENCH / "bench_c_valid.c"), "-o", str(c_valid_base)])
     c_ops = tmp / "c_ops"
-    run_compile([clang, "-O2", str(BENCH / "bench_c_ops.c"), "-o", str(c_ops)])
-    c_dom = c_q = None
+    run_compile([clang, "-O3", "-march=native", str(BENCH / "bench_c_ops.c"),
+                 "-o", str(c_ops)])
+    c_ops_base = tmp / "c_ops_base"
+    run_compile([clang, "-O2", str(BENCH / "bench_c_ops.c"), "-o", str(c_ops_base)])
+    c_dom = c_dom_base = c_q = c_q_base = None
     if yy_src:
         c_dom = tmp / "c_yyjson_dom"
-        run_compile([clang, "-O2", f"-I{yy_src}",
+        run_compile([clang, "-O3", "-march=native", f"-I{yy_src}",
                      str(BENCH / "bench_yyjson_dom.c"), str(yy_src / "yyjson.c"),
                      "-o", str(c_dom)])
-        c_q = tmp / "c_yyjson_query"
+        c_dom_base = tmp / "c_yyjson_dom_base"
         run_compile([clang, "-O2", f"-I{yy_src}",
+                     str(BENCH / "bench_yyjson_dom.c"), str(yy_src / "yyjson.c"),
+                     "-o", str(c_dom_base)])
+        c_q = tmp / "c_yyjson_query"
+        run_compile([clang, "-O3", "-march=native", f"-I{yy_src}",
                      str(BENCH / "bench_yyjson_query.c"), str(yy_src / "yyjson.c"),
                      "-o", str(c_q)])
+        c_q_base = tmp / "c_yyjson_query_base"
+        run_compile([clang, "-O2", f"-I{yy_src}",
+                     str(BENCH / "bench_yyjson_query.c"), str(yy_src / "yyjson.c"),
+                     "-o", str(c_q_base)])
     else:
         print("yyjson source not found; C yyjson controls skipped")
 
     results = {"method": {"pinned_cpu": pin[1] if pin else None,
-                          "rounds": rounds},
+                          "rounds": rounds,
+                          "anlang_main_cpu": "native",
+                          "anlang_baseline_cpu": "baseline",
+                          "c_main_flags": "-O3 -march=native",
+                          "c_baseline_flags": "-O2"},
                "query": {}, "ops": {}, "rss_kb": {}, "sizes_kb": {},
                "compile_ms": {}}
 
@@ -152,18 +179,24 @@ def main():
                         "median_ns_per_query": statistics.median(n / q_iters for n in ns) / 6.0,
                         "rounds_ns": ns}
     run_q("anlang-native", q_anl)
+    run_q("anlang-baseline", q_anl_base)
     if c_q:
         run_q("C yyjson direct", c_q)
+        run_q("C yyjson direct baseline", c_q_base)
     results["query"] = q_rows
     print("\n== path queries (100,000 x 6 mixed queries, 34KB doc) ==")
-    print(f"{'backend':<18} {'ns/mix min':>12} {'ns/mix med':>12} {'ns/query med':>13}")
+    print(f"{'backend':<24} {'ns/mix min':>12} {'ns/mix med':>12} {'ns/query med':>13}")
     for k, r in q_rows.items():
-        print(f"{k:<18} {r['min_ns_per_mix']:12.1f} {r['median_ns_per_mix']:12.1f} "
+        print(f"{k:<24} {r['min_ns_per_mix']:12.1f} {r['median_ns_per_mix']:12.1f} "
               f"{r['median_ns_per_query']:13.1f}")
     if "C yyjson direct" in q_rows:
         a = q_rows["anlang-native"]["median_ns_per_mix"]
         c = q_rows["C yyjson direct"]["median_ns_per_mix"]
         print(f"   anlang-native vs C (median): {(c - a) / c * 100:+.1f}%")
+    if "C yyjson direct baseline" in q_rows:
+        a = q_rows["anlang-baseline"]["median_ns_per_mix"]
+        c = q_rows["C yyjson direct baseline"]["median_ns_per_mix"]
+        print(f"   anlang-baseline vs C baseline (median): {(c - a) / c * 100:+.1f}%")
 
     # ---- B6 writer / format ops: 1000 iterations each ----
     ops_spec = {
@@ -173,38 +206,63 @@ def main():
     op_rows = {}
     can_ops = True
     for op, inp in ops_spec.items():
-        a_emit = subprocess.run([str(ops_anl), op, str(inp), "0", "0", "0", "emit"],
-                                cwd=str(ROOT), stdout=subprocess.PIPE, check=True, env=ENV).stdout
-        if op == "minify" or op == "pretty":
-            pass
+        emit_cmds = [[str(ops_anl), op, str(inp), "0", "0", "0", "emit"],
+                     [str(ops_anl_base), op, str(inp), "0", "0", "0", "emit"]]
+        emits = []
+        for cmd in emit_cmds:
+            emits.append(subprocess.run(cmd, cwd=str(ROOT), stdout=subprocess.PIPE,
+                                        check=True, env=ENV).stdout)
+        a_emit = emits[0]
+        if emits[1] != a_emit:
+            raise SystemExit(f"ops parity mismatch (native vs baseline) for {op}")
         c_emit = None
         if can_ops:
             c_emit = subprocess.run([str(c_ops), op, str(inp), "0", "0", "0", "emit"],
                                     cwd=str(ROOT), stdout=subprocess.PIPE, check=True, env=ENV).stdout
-            if a_emit != c_emit:
+            c_emit_base = subprocess.run([str(c_ops_base), op, str(inp), "0", "0", "0", "emit"],
+                                         cwd=str(ROOT), stdout=subprocess.PIPE, check=True, env=ENV).stdout
+            if a_emit != c_emit or a_emit != c_emit_base:
                 raise SystemExit(f"ops parity mismatch for {op}")
         a_ns, a_chk = run_timed([str(ops_anl), op, str(inp), "1000", "20", str(rounds)],
                                 rounds, 1, pin=pin)
+        ab_ns, ab_chk = run_timed([str(ops_anl_base), op, str(inp), "1000", "20", str(rounds)],
+                                  rounds, 1, pin=pin)
+        if ab_chk != a_chk:
+            raise SystemExit(f"ops checksum mismatch native vs baseline for {op}")
         row = {"parity": "ok" if c_emit is not None else "not-checked-no-c",
                "anlang_min_us": min(a_ns) / 1000.0 / 1000.0,
                "anlang_median_us": statistics.median(a_ns) / 1000.0 / 1000.0,
-               "anlang_rounds_ns": a_ns, "anlang_checksum": a_chk}
+               "anlang_rounds_ns": a_ns, "anlang_checksum": a_chk,
+               "anlang_baseline_min_us": min(ab_ns) / 1000.0 / 1000.0,
+               "anlang_baseline_median_us": statistics.median(ab_ns) / 1000.0 / 1000.0,
+               "anlang_baseline_rounds_ns": ab_ns}
         if c_emit is not None:
             c_ns, c_chk = run_timed([str(c_ops), op, str(inp), "1000", "20", str(rounds)],
                                     rounds, 1, pin=pin)
-            if c_chk != a_chk:
+            cb_ns, cb_chk = run_timed([str(c_ops_base), op, str(inp), "1000", "20", str(rounds)],
+                                      rounds, 1, pin=pin)
+            if c_chk != a_chk or cb_chk != a_chk:
                 raise SystemExit(f"ops checksum mismatch for {op}")
             row["c_min_us"] = min(c_ns) / 1000.0 / 1000.0
             row["c_median_us"] = statistics.median(c_ns) / 1000.0 / 1000.0
             row["c_rounds_ns"] = c_ns
+            row["c_baseline_min_us"] = min(cb_ns) / 1000.0 / 1000.0
+            row["c_baseline_median_us"] = statistics.median(cb_ns) / 1000.0 / 1000.0
+            row["c_baseline_rounds_ns"] = cb_ns
         op_rows[op] = row
     results["ops"] = op_rows
     print("\n== writer/format ops (1000 iterations, 34KB input, indent=2) ==")
-    print(f"{'op':<10} {'backend':<14} {'us/op min':>10} {'us/op med':>10} {'parity':>8}")
+    print(f"{'op':<10} {'backend':<18} {'us/op min':>10} {'us/op med':>10} {'parity':>8}")
     for op, r in op_rows.items():
-        print(f"{op:<10} {'anlang':<14} {r['anlang_min_us']:10.1f} {r['anlang_median_us']:10.1f} {r['parity']:>8}")
+        print(f"{op:<10} {'anlang native':<18} {r['anlang_min_us']:10.1f} {r['anlang_median_us']:10.1f} {r['parity']:>8}")
+        print(f"{'':<10} {'anlang baseline':<18} {r['anlang_baseline_min_us']:10.1f} {r['anlang_baseline_median_us']:10.1f} {r['parity']:>8}")
         if "c_min_us" in r:
-            print(f"{'':<10} {'C equiv':<14} {r['c_min_us']:10.1f} {r['c_median_us']:10.1f} {'ok':>8}")
+            print(f"{'':<10} {'C equiv native':<18} {r['c_min_us']:10.1f} {r['c_median_us']:10.1f} {'ok':>8}")
+            print(f"{'':<10} {'C equiv baseline':<18} {r['c_baseline_min_us']:10.1f} {r['c_baseline_median_us']:10.1f} {'ok':>8}")
+        if "c_min_us" in r:
+            adv = (r['c_median_us'] - r['anlang_median_us']) / r['c_median_us'] * 100
+            advb = (r['c_baseline_median_us'] - r['anlang_baseline_median_us']) / r['c_baseline_median_us'] * 100
+            print(f"   advantage: native {adv:+.1f}% | baseline {advb:+.1f}%")
 
     # ---- B7 peak RSS parsing 34KB / 5MB ----
     def maxrss_kb(cmd):
@@ -220,6 +278,7 @@ def main():
     for label, path in [("34k", p34), ("5m", p5)]:
         rss[label] = {}
         rss[label]["anlang-native"] = maxrss_kb([str(dom_anl), str(path), "1", "0", "1"])
+        rss[label]["anlang-baseline"] = maxrss_kb([str(dom_anl_base), str(path), "1", "0", "1"])
         if c_dom:
             rss[label]["C yyjson"] = maxrss_kb([str(c_dom), str(path), "1", "0", "1"])
     results["rss_kb"] = rss
@@ -240,6 +299,8 @@ def main():
         return round(dst.stat().st_size / 1024.0, 1)
     sizes["anlang-native-dom"] = strip_size(dom_anl)
     sizes["anlang-native-query"] = strip_size(q_anl)
+    sizes["anlang-baseline-dom"] = strip_size(dom_anl_base)
+    sizes["anlang-baseline-query"] = strip_size(q_anl_base)
     if c_dom:
         sizes["C yyjson dom"] = strip_size(c_dom)
         sizes["C yyjson query"] = strip_size(c_q)
@@ -260,15 +321,19 @@ def main():
         return statistics.median(vals)
     comp = {}
     out_path = tmp / "ct_dom"
-    comp["anlangc build dom"] = timed_compile(
+    comp["anlangc build dom native"] = timed_compile(
         [str(ANLANG), "build", str(BENCH / "bench_dom_inproc.anl"),
-         "-o", str(out_path), "--force"])
-    comp["anlangc build query"] = timed_compile(
+         "-o", str(out_path), "--cpu", "native", "--force"])
+    comp["anlangc build query native"] = timed_compile(
         [str(ANLANG), "build", str(BENCH / "bench_query_inproc.anl"),
-         "-o", str(tmp / "ct_q"), "--force"])
+         "-o", str(tmp / "ct_q"), "--cpu", "native", "--force"])
+    comp["anlangc build dom baseline"] = timed_compile(
+        [str(ANLANG), "build", str(BENCH / "bench_dom_inproc.anl"),
+         "-o", str(tmp / "ct_dom_base"), "--force"])
     if yy_src:
-        comp["C clang -O2 dom+yyjson"] = timed_compile(
-            [clang, "-O2", f"-I{yy_src}", str(BENCH / "bench_yyjson_dom.c"),
+        comp["C clang -O3 -march=native dom+yyjson"] = timed_compile(
+            [clang, "-O3", "-march=native", f"-I{yy_src}",
+             str(BENCH / "bench_yyjson_dom.c"),
              str(yy_src / "yyjson.c"), "-o", str(tmp / "ct_c")])
     results["compile_ms"] = comp
     print("\n== compile time (median ms) ==", {k: (round(v, 1) if v else None) for k, v in comp.items()})

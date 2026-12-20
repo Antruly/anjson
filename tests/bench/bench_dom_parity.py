@@ -194,27 +194,45 @@ def main():
 
     src = BENCH / "bench_dom_inproc.anl"
     exe_native = tmp / "dom_native"
-    compile_cmd([str(ANLANG), "build", str(src), "-o", str(exe_native)])
+    compile_cmd([str(ANLANG), "build", str(src), "-o", str(exe_native),
+                 "--cpu", "native"])
+    exe_base = tmp / "dom_baseline"
+    compile_cmd([str(ANLANG), "build", str(src), "-o", str(exe_base)])
 
     vsrc = BENCH / "bench_valid_inproc.anl"
     vexe_native = tmp / "valid_native"
-    compile_cmd([str(ANLANG), "build", str(vsrc), "-o", str(vexe_native)])
+    compile_cmd([str(ANLANG), "build", str(vsrc), "-o", str(vexe_native),
+                 "--cpu", "native"])
+    vexe_base = tmp / "valid_baseline"
+    compile_cmd([str(ANLANG), "build", str(vsrc), "-o", str(vexe_base)])
 
     clang = os.environ.get("ANLANG_CLANG", "clang")
     yy_src = find_yyjson_src()
-    c_dom = None
+    c_dom = c_dom_base = None
     if yy_src:
         c_dom = tmp / "c_yyjson_dom"
-        compile_cmd([clang, "-O2", f"-I{yy_src}", str(BENCH / "bench_yyjson_dom.c"),
+        compile_cmd([clang, "-O3", "-march=native", f"-I{yy_src}",
+                     str(BENCH / "bench_yyjson_dom.c"),
                      str(yy_src / "yyjson.c"), "-o", str(c_dom)])
+        c_dom_base = tmp / "c_yyjson_dom_base"
+        compile_cmd([clang, "-O2", f"-I{yy_src}", str(BENCH / "bench_yyjson_dom.c"),
+                     str(yy_src / "yyjson.c"), "-o", str(c_dom_base)])
     else:
         print("yyjson source not found; skipping C yyjson control")
     c_valid = tmp / "c_valid"
-    compile_cmd([clang, "-O2", str(BENCH / "bench_c_valid.c"), "-o", str(c_valid)])
+    compile_cmd([clang, "-O3", "-march=native", str(BENCH / "bench_c_valid.c"),
+                 "-o", str(c_valid)])
+    c_valid_base = tmp / "c_valid_base"
+    compile_cmd([clang, "-O2", str(BENCH / "bench_c_valid.c"),
+                 "-o", str(c_valid_base)])
 
     results = {"method": {
         "pinned_cpu": pin[1] if pin else None,
         "rounds": args.rounds,
+        "anlang_main_cpu": "native",
+        "anlang_baseline_cpu": "baseline",
+        "c_main_flags": "-O3 -march=native",
+        "c_baseline_flags": "-O2",
         "iters_34k": args.iters_34k, "warm_34k": args.warm_34k,
         "iters_5m": args.iters_5m, "warm_5m": args.warm_5m,
     }, "inputs": {}, "dom": {}, "validate": {}}
@@ -230,9 +248,11 @@ def main():
         checks = {}
         backends = [
             ("AnLang native", exe_native, None, 4),
+            ("AnLang baseline", exe_base, None, 4),
         ]
         if c_dom:
             backends.append(("C yyjson", c_dom, None, 4))
+            backends.append(("C yyjson baseline", c_dom_base, None, 4))
         for name, exe, env, nchecks in backends:
             ns, chk = run_timed([str(exe), str(info["path"]), str(iters), str(warm),
                                  str(rounds)], rounds, nchecks, env=env, pin=pin)
@@ -255,7 +275,9 @@ def main():
         vchecks = {}
         vbackends = [
             ("AnLang native", vexe_native, None, 2),
+            ("AnLang baseline", vexe_base, None, 2),
             ("C validate", c_valid, None, 2),
+            ("C validate baseline", c_valid_base, None, 2),
         ]
         for name, exe, env, nchecks in vbackends:
             ns, chk = run_timed([str(exe), str(info["path"]), str(iters), str(warm),
@@ -274,9 +296,9 @@ def main():
         for key in docs:
             info = docs[key]
             print(f"-- {key}: {info['bytes']} bytes, {info['iters']} iters x {args.rounds} rounds")
-            print(f"{'backend':<16} {'min_us':>10} {'med_us':>10} {'min_ns/B':>10} {'med_ns/B':>10}  rounds_ns")
+            print(f"{'backend':<20} {'min_us':>10} {'med_us':>10} {'min_ns/B':>10} {'med_ns/B':>10}  rounds_ns")
             for name, row in data[key].items():
-                print(f"{name:<16} {row['min_us']:10.3f} {row['median_us']:10.3f} "
+                print(f"{name:<20} {row['min_us']:10.3f} {row['median_us']:10.3f} "
                       f"{row['min_ns_per_byte']:10.3f} {row['median_ns_per_byte']:10.3f}  "
                       f"{row['rounds_ns']}")
             if "C yyjson" in data[key] and "AnLang native" in data[key]:
@@ -286,10 +308,21 @@ def main():
                 nat_min = data[key]["AnLang native"]["min_us"]
                 print(f"   native vs C yyjson (median): {(ref - nat) / ref * 100:+.2f}%"
                       f" | (min): {(ref_min - nat_min) / ref_min * 100:+.2f}%")
+                if "C yyjson baseline" in data[key] and "AnLang baseline" in data[key]:
+                    bref = data[key]["C yyjson baseline"]["median_us"]
+                    bnat = data[key]["AnLang baseline"]["median_us"]
+                    bref_min = data[key]["C yyjson baseline"]["min_us"]
+                    bnat_min = data[key]["AnLang baseline"]["min_us"]
+                    print(f"   baseline vs C yyjson baseline (median): {(bref - bnat) / bref * 100:+.2f}%"
+                          f" | (min): {(bref_min - bnat_min) / bref_min * 100:+.2f}%")
             if "C validate" in data[key]:
                 ref = data[key]["C validate"]["median_us"]
                 nat = data[key]["AnLang native"]["median_us"]
                 print(f"   AnLang native vs C validate (median): {(ref - nat) / ref * 100:+.2f}%")
+                if "C validate baseline" in data[key] and "AnLang baseline" in data[key]:
+                    bref = data[key]["C validate baseline"]["median_us"]
+                    bnat = data[key]["AnLang baseline"]["median_us"]
+                    print(f"   AnLang baseline vs C validate baseline (median): {(bref - bnat) / bref * 100:+.2f}%")
 
     fmt_table("DOM parse+free+queries", results["dom"])
     fmt_table("validation (no DOM)", results["validate"])
