@@ -47,8 +47,18 @@ below. `make bench-yyjson-compat` compiles one subset-only C query program
 against reference yyjson 0.13.0 and `build/libanjson_yyjson.so`; results and
 protocol are in [`YYJSON_COMPAT.md`](YYJSON_COMPAT.md).
 
+`make bench-corpora` (not part of `make bench` or CI; it builds baseline/native
+C ABI libraries and the C/AnLang drivers) runs `tests/bench/bench_corpora.py`
+for the standard-corpus benchmark: twitter.json, citm_catalog.json and
+canada.json plus the 34KB/5MB reference fixtures, a fairness configuration
+matrix (anjson C API baseline/native, AnLang direct, yyjson native/LTO/INSITU/
+pool), parse/free split timings, random access, stringify, peak RSS, checksums
+and raw round samples. Full methodology and results are in
+[`docs/VALIDATION.md`](VALIDATION.md).
+
 Artifacts are written under `build/`: `bench_dom_parity.json`,
-`bench_json_dimensions.json`, `bench_cabi_ffi.json`, and the temporary
+`bench_json_dimensions.json`, `bench_cabi_ffi.json`, `bench_corpora.json`,
+`json_testsuite_smoke.json`, `fuzz_json_capi.json`, and the temporary
 `json_bench.json` (removed by the script).
 
 ### Providing yyjson for the C control
@@ -78,6 +88,38 @@ skipping C yyjson control` and omit the C yyjson rows; everything else runs
 normally. The hand-written C validation and formatting controls
 (`bench_c_valid.c`, `bench_c_ops.c`) are bundled in `tests/bench/json/` and are
 always compiled.
+
+## Standard corpora and fairness
+
+The 34KB/5MB tables in this file measure generated fixtures with the original
+harness protocol. A separate standard-corpus benchmark
+(`tests/bench/bench_corpora.py`, `make bench-corpora`) covers twitter.json,
+citm_catalog.json and canada.json plus the 34KB/5MB references with a fairness
+configuration matrix (anjson C API baseline/native, AnLang direct, yyjson
+native / LTO / INSITU / pool), parse/free split timings, random access,
+stringify, peak RSS, checksums and raw round samples. Full results, query
+paths, copy/INSITU/allocator semantics and limitations are in
+[`docs/VALIDATION.md`](VALIDATION.md).
+
+Headline median ratios vs yyjson native (`clang -O3 -march=native`) from the
+recorded run (lower is faster; a ratio is configuration / yyjson-native for
+the same corpus; parse ratios use the parse timer, totals include free and
+INSITU copy where applicable; anjson C API parse includes its input copy,
+AnLang direct is zero-copy):
+
+| Corpus | anjson C API native parse | AnLang direct parse | yyjson -flto parse | yyjson INSITU total | yyjson pool total |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| twitter | 2.383x | 1.939x | 0.923x | 0.450x | 0.440x |
+| citm | 1.208x | 1.051x | 0.900x | 0.435x | 0.481x |
+| canada | 1.428x | 1.257x | 0.934x | 1.033x | 1.027x |
+| 34k | 0.714x | 0.673x | 0.824x | 0.989x | 0.994x |
+| 5m | 0.481x | 0.303x | 0.980x | 1.018x | 1.028x |
+
+On the real-world standard corpora the anjson C API is slower than yyjson
+native on twitter/citm/canada in this run, while it remains faster on the
+34KB/5MB generated fixtures; the 34KB/5MB fixture advantages above do not
+generalize to all corpora. See VALIDATION.md for per-corpus parse/free/query/
+stringify tables, RSS, pool buffer sizes and the INSITU copy accounting.
 
 ## Dense-parser third round (34KB target status)
 

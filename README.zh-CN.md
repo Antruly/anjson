@@ -59,6 +59,9 @@ make test                  # check/build + parity（113 用例）+ 全部 smoke 
 make bench                 # DOM/校验/查询/写入基准（yyjson 可选）
 make bench-cabi            # C ABI / FFI 开销基准（重建 lib；不加入 CI）
 make bench-yyjson-compat   # 同一 C 程序对比真 yyjson（需 yyjson 源码）
+make bench-corpora         # 标准语料 + 公平性配置矩阵（docs/VALIDATION.md）
+make json-testsuite-test   # JSONTestSuite 318 文件 + 深嵌套（可选套件数据）
+make fuzz-json             # 差分 fuzz smoke（可选；ASan 需放宽 ulimit -v）
 ```
 
 工具链覆盖：
@@ -255,14 +258,25 @@ yyjson C 对照仅在通过 `JSON_LIBS_DIR` 提供外部 yyjson 源码时构建�
 AnLang、C（clang/gcc）、C++（clang++/g++）、Python 通过；Rust 在该虚拟内存上限下
 链接失败（此前不限内存运行通过），Go 因未安装工具链跳过。
 
+标准语料基准（`make bench-corpora`）在 34KB/5MB 固定夹具之外加入 twitter.json、
+citm_catalog.json、canada.json，并给出 parse/free 拆分、随机访问、stringify、峰值
+RSS 与公平性配置矩阵（anjson C API baseline/native、AnLang 直连、yyjson native/
+LTO/INSITU/pool）。完整结果、方法学与限制见
+[`docs/VALIDATION.md`](docs/VALIDATION.md)；上文 34KB/5MB 夹具优势并不适用于所有
+语料（记录运行中 C API 在 twitter/citm/canada 上慢于 yyjson native）。
+
 ## 当前状态
 
 Pre-1.0，仍在开发中。在 Linux x86_64 与固定 AnLang 工具链快照下全部套件通过：
 113 用例原生/解释器一致性（`deep=2000/10000`、`reuse=1000`、ASan 泄漏检查）、转义/
 查询路径/写入/反转义/JSON Pointer smoke、C ABI 的 ctypes/C11 smoke
-（`make capi-test`）、yyjson 兼容子集 C11 smoke（`make yyjson-compat-test`），
-以及基准 harness。已知限制与编译器原语缺口见
-[`docs/BENCHMARKS.md`](docs/BENCHMARKS.md)。
+（`make capi-test`）、yyjson 兼容子集 C11 smoke（`make yyjson-compat-test`）、
+JSONTestSuite 一致性（318 文件：95 `y_`、188 `n_`、35 `i_`；
+`y_`/`n_` 全部通过，318/318 与原生 AnLang 模块一致，记录运行中 `i_` 与 yyjson 默认
+差异为 0）、10k/100k 层数组与对象深嵌套、差分 fuzz（2000 用例，seed 20261221，另加
+200 用例 ASan 批次；崩溃/一致性/释放失败均为 0），以及含 `make bench-corpora` 的基准
+harness。已知限制与编译器原语缺口见 [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) 与
+[`docs/VALIDATION.md`](docs/VALIDATION.md)。
 
 ## 文档
 
@@ -271,6 +285,7 @@ Pre-1.0，仍在开发中。在 Linux x86_64 与固定 AnLang 工具链快照下
 - [`docs/YYJSON_COMPAT.md`](docs/YYJSON_COMPAT.md) — yyjson 兼容子集、差异、归属与基准。
 - [`compat/yyjson/README.md`](compat/yyjson/README.md) — 兼容头/库用法与支持子集。
 - [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) — 基准输入、协议、结果与 C 对照配置。
+- [`docs/VALIDATION.md`](docs/VALIDATION.md) — 标准语料公平性基准、JSONTestSuite/深嵌套结果、fuzz 方法学与限制。
 - [`CONTRIBUTING.md`](CONTRIBUTING.md)、[`GOVERNANCE.md`](GOVERNANCE.md)、
   [`SECURITY.md`](SECURITY.md)、[`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md)、
   [`DISCLAIMER.md`](DISCLAIMER.md)、[`AGENTS.md`](AGENTS.md)、

@@ -48,6 +48,26 @@ Entries are generated from conventional commit subjects.
   compat library, asserts identical checksums, and reports 3x5 min/median ns/op
   on the 34KB and 5MB fixtures; documented in `docs/YYJSON_COMPAT.md` and
   `compat/yyjson/README.md`.
+- Standard-corpus benchmark (`tests/bench/bench_corpora.py`,
+  `tests/bench/corpora/`, `make bench-corpora`): twitter.json,
+  citm_catalog.json and canada.json (SHA-256 verified, downloadable with
+  `--download`) plus the 34KB/5MB fixtures; fairness matrix of anjson C API
+  baseline/native, AnLang direct, yyjson native/LTO/INSITU/pool with
+  clock_gettime parse/free/query/copy split, checksums, random access,
+  stringify/minify output comparison, peak RSS/VmRSS probes and raw round
+  samples in `build/bench_corpora.json`.
+- JSONTestSuite conformance smoke (`tests/json_testsuite_smoke.py`,
+  `tests/correctness/`, `make json-testsuite-test`): all 318 test_parsing files
+  (95 `y_`, 188 `n_`, 35 `i_`), native AnLang consistency, yyjson default
+  reference, and 10k/100k nested array/object deep-nesting checks.
+- Differential/robustness fuzz smoke (`tests/fuzz_json_capi.py`,
+  `tests/correctness/fuzz_driver.c`, `make fuzz-json`): deterministic mutation
+  of JSONTestSuite and corpus seeds with validate/parse/free consistency
+  checks, yyjson default disagreement summaries and an ASan driver batch.
+- `docs/VALIDATION.md` documenting corpus provenance, fairness configurations,
+  parse/free/query/stringify/RSS results, JSONTestSuite/deep-nesting/fuzz
+  results, unsupported items (C ABI zero-copy/INSITU, mutable DOM, streaming)
+  and limitations; README/README.zh-CN and `docs/BENCHMARKS.md` link to it.
 - C ABI / FFI overhead benchmark (`tests/bench/bench_cabi_ffi.py`,
   `tests/bench/cabi/`, `make bench-cabi`): a four-way comparison of C and
   AnLang calling the anjson C ABI and yyjson (native inline API, N-API-style

@@ -71,6 +71,9 @@ make test                  # check/build + parity (113 cases) + all smoke suites
 make bench                 # DOM/validation/query/writer benchmarks (yyjson optional)
 make bench-cabi            # C ABI / FFI overhead benchmark (rebuilds lib; not in CI)
 make bench-yyjson-compat   # same C program vs reference yyjson (needs yyjson source)
+make bench-corpora         # standard corpora + fairness matrix (docs/VALIDATION.md)
+make json-testsuite-test   # JSONTestSuite 318 files + deep nesting (optional suite data)
+make fuzz-json             # differential fuzz smoke (optional; ASan needs relaxed ulimit -v)
 ```
 
 Toolchain overrides:
@@ -288,6 +291,15 @@ C (clang/gcc), C++ (clang++/g++) and Python passed; Rust failed while linking
 under the cap (it passed in earlier uncapped runs), and Go was skipped because
 the Go toolchain is not installed.
 
+The standard-corpus benchmark (`make bench-corpora`) adds twitter.json,
+citm_catalog.json and canada.json alongside the 34KB/5MB fixtures, with
+parse/free split timings, random access, stringify, peak RSS and a fairness
+matrix (anjson C API baseline/native, AnLang direct, yyjson native/LTO/INSITU/
+pool). Its full results and limitations are in
+[`docs/VALIDATION.md`](docs/VALIDATION.md); the 34KB/5MB fixture advantages
+above do not generalize to every corpus (the C API is slower than yyjson native
+on twitter/citm/canada in the recorded run).
+
 ## Status
 
 Pre-1.0 and under active development. All suites pass on Linux x86_64 with the
@@ -295,9 +307,15 @@ pinned AnLang toolchain snapshot: 113-case native/interpreter parity
 (`deep=2000/10000`, `reuse=1000`, ASan leak checks), smoke suites for escaping,
 query paths, writers, unescaping and JSON Pointer, the C ABI ctypes/C11 smoke
 tests (`make capi-test`), the yyjson-compat C11 smoke test
-(`make yyjson-compat-test`), and the benchmark harnesses.
+(`make yyjson-compat-test`), JSONTestSuite conformance (318 files: 95 `y_`, 188
+`n_`, 35 `i_`; all `y_`/`n_` pass, 318/318 native AnLang consistency, 0 `i_`
+differences vs yyjson default in the recorded run), deep nesting 10k/100k
+arrays and objects, differential fuzz (2000 cases, seed 20261221, plus a
+200-case ASan batch; 0 crashes/consistency/free failures), and the benchmark
+harnesses including `make bench-corpora`.
 Known limitations and missing compiler primitives are discussed in
-[`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
+[`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) and
+[`docs/VALIDATION.md`](docs/VALIDATION.md).
 
 ## Documentation
 
@@ -310,6 +328,9 @@ Known limitations and missing compiler primitives are discussed in
   usage and supported subset.
 - [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) — benchmark inputs, protocol, raw
   results and C-control setup.
+- [`docs/VALIDATION.md`](docs/VALIDATION.md) — standard-corpus fairness
+  benchmark, JSONTestSuite/deep-nesting results, fuzz methodology and
+  limitations.
 - [`CONTRIBUTING.md`](CONTRIBUTING.md), [`GOVERNANCE.md`](GOVERNANCE.md),
   [`SECURITY.md`](SECURITY.md), [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md),
   [`DISCLAIMER.md`](DISCLAIMER.md), [`AGENTS.md`](AGENTS.md),
