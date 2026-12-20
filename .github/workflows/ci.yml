@@ -5,13 +5,11 @@ name: CI
 #   - docs checks required repository files and relative Markdown links.
 #   - build-test builds the AnLang compiler from Antruly/AnLangCode (with its
 #     anlang submodule), then checks, builds and runs the anjson parity,
-#     smoke and C ABI suites. The C ABI shared library requires `anlangc build
+#     smoke and C ABI suites. The C ABI shared library uses `anlangc build
 #     --shared` and the raw-memory bridge primitives (bytes.new_from_raw,
-#     bytes.copy_to_raw, bytes.append_raw), which are currently on the
-#     Antruly/AnLangCode feat/c-abi-shared branch; switch the ref back to the
-#     default branch once that branch is merged. The benchmark lane runs
-#     without external yyjson sources so the C yyjson controls report a skip
-#     and still succeed.
+#     bytes.copy_to_raw, bytes.append_raw) from Antruly/AnLangCode. The
+#     benchmark lane runs without external yyjson sources so the C yyjson
+#     controls report a skip and still succeed.
 #
 on:
   push:
@@ -76,7 +74,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Antruly/AnLangCode
-          ref: feat/c-abi-shared
           path: compiler
           submodules: recursive
       - name: Install build and test dependencies
