@@ -1,0 +1,84 @@
+(anl 1
+  (module bench.corpora.anl_mem_probe)
+  (import "../../../src/anjson.anl"
+    (only parse_result free_handle value_type path_len))
+  (import "fs.anl" (only read_file read_file_result))
+  (import "string.anl" (only print_string))
+  (import "io.anl" (only println_u64 println_i64))
+  (import "args.anl" (only get))
+
+  ;; Parse one JSON file with the native AnLang module and report VmRSS
+  ;; (from /proc/self/status) before/while holding/after freeing the DOM.
+  ;; Wrap with /usr/bin/time -v for peak RSS.
+  (fn parse_vmrss
+    (params (s string)) (ret u64) (effects)
+    (let n (str.len s))
+    (let pos (str.find s "VmRSS:" (const u64 0)))
+    (if (eq pos (const u64 18446744073709551615))
+      (do (return (const u64 0))) (do))
+    (let j (add pos (const u64 6)))
+    (let b (const u8 0))
+    (while (and (lt j n) (le (str.byte_at s j) (const u8 32))) (do
+      (set j (add j (const u64 1)))))
+    (let acc (const u64 0))
+    (let ok (const bool true))
+    (while (and ok (lt j n)) (do
+      (set b (str.byte_at s j))
+      (if (and (ge b (const u8 48)) (le b (const u8 57)))
+        (do
+          (set acc (add (mul acc (const u64 10))
+                        (cast wrap u64 (sub b (const u8 48)))))
+          (set j (add j (const u64 1))))
+        (do (set ok (const bool false))))))
+    (return acc))
+
+  (fn read_vmrss
+    (params) (ret u64) (effects io alloc)
+    (let r (call read_file_result "/proc/self/status"))
+    (let out (match r
+      (ok v) (call parse_vmrss v)
+      (err c) (do (drop c) (const u64 0))))
+    (return out))
+
+  (fn kv_u64
+    (params (k string) (v u64)) (ret unit) (effects io)
+    (call print_string k)
+    (call println_u64 v)
+    (return (const unit)))
+
+  (fn main
+    (params)
+    (ret u32)
+    (effects io alloc)
+    (let path (call get (const u64 0)))
+    (let rss_start (call read_vmrss))
+    (let data (call read_file path))
+    (let rss_read (call read_vmrss))
+    (call kv_u64 "rss_start_kb=" rss_start)
+    (call kv_u64 "rss_after_read_kb=" rss_read)
+    (call kv_u64 "bytes=" (str.len data))
+    (let res (call parse_result data))
+    (match res
+      (ok h) (do
+        (let typ (call value_type h))
+        (let rlen (call path_len h ""))
+        (let rss_hold (call read_vmrss))
+        (call free_handle h)
+        (let rss_after (call read_vmrss))
+        (call kv_u64 "root_type=" (cast wrap u64 typ))
+        (call print_string "root_len=")
+        (call println_i64 rlen)
+        (call kv_u64 "rss_hold_kb=" rss_hold)
+        (call kv_u64 "rss_after_kb=" rss_after)
+        (call kv_u64 "parse_ok=" (const u64 1))
+        (const unit))
+      (err eo) (do
+        (drop eo)
+        (call kv_u64 "root_type=" (const u64 0))
+        (call print_string "root_len=")
+        (call println_i64 (const i64 -1))
+        (call kv_u64 "rss_hold_kb=" (const u64 0))
+        (call kv_u64 "rss_after_kb=" (call read_vmrss))
+        (call kv_u64 "parse_ok=" (const u64 0))
+        (const unit)))
+    (return (const u32 0))))

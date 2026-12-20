@@ -11,7 +11,10 @@ BENCH_ANL := tests/bench/json/bench.anl \
              tests/bench/json/bench_dom_inproc.anl \
              tests/bench/json/bench_ops_inproc.anl \
              tests/bench/json/bench_query_inproc.anl \
-             tests/bench/json/bench_valid_inproc.anl
+             tests/bench/json/bench_valid_inproc.anl \
+             tests/bench/corpora/bench_anl_direct.anl \
+             tests/bench/corpora/anl_mem_probe.anl \
+             tests/correctness/anl_eval.anl
 
 .PHONY: all check build test parity smoke bench bench-cabi bench-corpora \
         json-testsuite-test fuzz-json lib capi-test yyjson-compat \

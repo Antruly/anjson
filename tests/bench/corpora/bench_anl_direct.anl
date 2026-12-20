@@ -1,0 +1,75 @@
+(anl 1
+  (module bench.corpora.anl_direct)
+  (import "../../../src/anjson.anl"
+    (only parse_result free_handle value_type path_len))
+  (import "fs.anl" (only read_file))
+  (import "io.anl" (only println_u64))
+  (import "time.anl" (only monotonic_ns))
+  (import "args.anl" (only get))
+  (import "string.anl" (only parse_u64_or))
+
+  ;; Direct in-process parse_result/free_handle reference for the corpus
+  ;; benchmark.  Zero-copy: parse_result pins the input string `data`.
+  ;; Usage: bench_anl_direct <file> <iters> <warmup> <rounds>
+  ;; Prints nine integers per round (one per line):
+  ;;   parse_ns free_ns 0 0 ok root_chk 0 0 0
+  (fn main
+    (params)
+    (ret u32)
+    (effects io alloc)
+    (let file (call get (const u64 0)))
+    (let iters (call parse_u64_or (call get (const u64 1)) (const u64 10)))
+    (let warm (call parse_u64_or (call get (const u64 2)) (const u64 2)))
+    (let rounds (call parse_u64_or (call get (const u64 3)) (const u64 5)))
+    (let data (call read_file file))
+
+    (let w (const u64 0))
+    (while (lt w warm) (do
+      (let wr (call parse_result data))
+      (match wr
+        (ok wh) (do (call free_handle wh) (const unit))
+        (err wo) (do (drop wo) (const unit)))
+      (set w (add w (const u64 1)))))
+
+    (let r (const u64 0))
+    (while (lt r rounds) (do
+      (let parse_ns (const u64 0))
+      (let free_ns (const u64 0))
+      (let ok (const u64 0))
+      (let root_chk (const u64 0))
+      (let j (const u64 0))
+      (while (lt j iters) (do
+        (let t0 (call monotonic_ns))
+        (let res (call parse_result data))
+        (let t1 (call monotonic_ns))
+        (set parse_ns (add parse_ns (sub t1 t0)))
+        (match res
+          (ok h) (do
+            (let rt (call value_type h))
+            (let rl (call path_len h ""))
+            (let h1 (mul (bxor (const u64 14695981039346656037)
+                               (cast wrap u64 rt))
+                         (const u64 1099511628211)))
+            (let h2 (mul (bxor h1 (cast wrap u64 rl))
+                         (const u64 1099511628211)))
+            (set root_chk h2)
+            (let f0 (call monotonic_ns))
+            (call free_handle h)
+            (let f1 (call monotonic_ns))
+            (set free_ns (add free_ns (sub f1 f0)))
+            (set ok (add ok (const u64 1)))
+            (const unit))
+          (err o) (do (drop o) (const unit)))
+        (set j (add j (const u64 1)))))
+      (call println_u64 parse_ns)
+      (call println_u64 free_ns)
+      (call println_u64 (const u64 0))
+      (call println_u64 (const u64 0))
+      (call println_u64 ok)
+      (call println_u64 root_chk)
+      (call println_u64 (const u64 0))
+      (call println_u64 (const u64 0))
+      (call println_u64 (const u64 0))
+      (set r (add r (const u64 1)))))
+
+    (return (const u32 0))))
