@@ -7,6 +7,22 @@ Entries are generated from conventional commit subjects.
 
 ## [Unreleased]
 
+### Changed
+
+- Outline cold complex string decoding helpers from the minified fast parser.
+- Streamline the minified fast parser loop and container close handling,
+  removing the mode flag and redundant separator reloads.
+- Mark internal fast-parse helpers private.
+
+### Performance
+
+- Add the minified DOM fast parser and string-array SIMD path.
+- Add fast number/literal parsing and unchecked node arena writes.
+- Tune dense key scans, string-array helper and value dispatch; avoid the
+  indirect jump in value dispatch via a masked bracket check.
+- Update `docs/BENCHMARKS.md` and README benchmark tables with three-pass
+  measurements, callgrind instruction breakdown and remaining bottlenecks.
+
 ### Added
 
 - Repository rules, bilingual READMEs, API reference and benchmark report:

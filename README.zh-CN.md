@@ -103,23 +103,31 @@ JSON_LIBS_DIR ?= /home/zwy/projects/anjson-refs
 
 测量环境：Linux x86_64（Intel Core Ultra 5 125H，clang 18.1.3，`anlangc build` 使用
 clang `-O2`，`taskset -c 0` 绑核）；输入为 34,297 字节嵌套文档与 5,000,000 字节混合
-文档；5 轮取最小/中位数，计时包含 `parse_result + free_handle + /count + /items` 长度：
+文档；三轮各 5 轮取中位数的中位/最小值，计时包含 `parse_result + free_handle +
+/count + /items` 长度：
 
 | 负载 | anjson native min / med µs | C yyjson min / med µs | native 相对 C（中位） |
 | --- | ---: | ---: | ---: |
-| 34KB DOM 解析 | 32.1 / 32.4 | 30.4 / 30.8 | -5.2% |
-| 5MB DOM 解析 | 754.4 / 794.2 | 2465.8 / 2527.9 | **+68.6%** |
-| 34KB 校验 | 79.4 / 80.1 | 61.6 / 62.8（手写 C） | -27.5% |
-| 5MB 校验 | 858.2 / 870.4 | 4944.3 / 4951.7（手写 C） | **+82.4%** |
+| 34KB DOM 解析 | 30.3 / 30.4 | 33.1 / 33.5 | **+9.3%** |
+| 5MB DOM 解析 | 834.6 / 853.7 | 2792.7 / 2844.6 | **+70.0%** |
+| 34KB 校验 | 89.4 / 90.2 | 70.6 / 71.3（手写 C） | -26.5% |
+| 5MB 校验 | 995.1 / 1006.6 | 5753.8 / 5848.2（手写 C） | **+82.8%** |
 
 | 维度 | anjson native min / med | C 对照 min / med | 倍数（C / anjson med） |
 | --- | ---: | ---: | ---: |
-| 路径查询（6 混合） | 85.4 / 86.4 ns/mix | 262.5 / 264.8 ns/mix | 3.06x |
-| `minify_or` | 26.5 / 26.9 µs/op | 103.2 / 104.2 µs/op | 3.87x |
-| `pretty_or(indent=2)` | 105.9 / 108.5 µs/op | 164.9 / 171.7 µs/op | 1.58x |
-| `escape` | 42.6 / 43.9 µs/op | 63.3 / 65.5 µs/op | 1.49x |
-| `quote` | 40.7 / 43.7 µs/op | 68.0 / 69.7 µs/op | 1.59x |
-| `unescape_or` | 57.8 / 58.1 µs/op | 59.1 / 62.1 µs/op | 1.07x |
+| 路径查询（6 混合） | 117.8 / 118.7 ns/mix | 352.2 / 364.5 ns/mix | 3.07x |
+| `minify_or` | 33.3 / 33.7 µs/op | 141.4 / 148.7 µs/op | 4.41x |
+| `pretty_or(indent=2)` | 139.3 / 140.8 µs/op | 226.1 / 227.8 µs/op | 1.62x |
+| `escape` | 49.3 / 51.0 µs/op | 81.5 / 84.1 µs/op | 1.65x |
+| `quote` | 53.3 / 53.6 µs/op | 84.0 / 86.5 µs/op | 1.61x |
+| `unescape_or` | 43.8 / 45.6 µs/op | 70.1 / 71.9 µs/op | 1.58x |
+| 峰值 RSS 34KB | 1548 KB | 1720 KB | 更低 |
+| 峰值 RSS 5MB | 7172 KB | 11696 KB | 更低 |
+
+8 个性能维度中有 7 个领先 C 对照 ≥30%，且 RSS 更低；34KB 稠密解析仍只有 +9.3%
+（≤19.0 µs / +30% 目标未达成；callgrind Ir 分解与缺失的 shuffle/arena 原语见
+[`docs/BENCHMARKS.md`](docs/BENCHMARKS.md)）。测量主机存在后台负载，绝对时间会在
+不同轮次间漂移。
 
 yyjson C 对照仅在通过 `JSON_LIBS_DIR` 提供外部 yyjson 源码时构建（见
 [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md)），本仓库不分发 yyjson；缺少源码时 C 列标注

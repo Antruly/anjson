@@ -117,24 +117,33 @@ full export list and semantics, and `tests/` for executable examples.
 
 Measured on Linux x86_64 (Intel Core Ultra 5 125H, clang 18.1.3, `anlangc
 build` at clang `-O2`, CPU pinned with `taskset -c 0`), 34,297-byte nested
-document and 5,000,000-byte mixed document, 5 rounds, min/median µs per parse
-including `parse_result + free_handle + /count + /items` length:
+document and 5,000,000-byte mixed document, median of three 5-round passes,
+min/median µs per parse including `parse_result + free_handle + /count +
+/items` length:
 
 | Workload | anjson native min / med µs | C yyjson min / med µs | native vs C (median) |
 | --- | ---: | ---: | ---: |
-| 34KB DOM parse | 32.1 / 32.4 | 30.4 / 30.8 | -5.2% |
-| 5MB DOM parse | 754.4 / 794.2 | 2465.8 / 2527.9 | **+68.6%** |
-| 34KB validation | 79.4 / 80.1 | 61.6 / 62.8 (hand C) | -27.5% |
-| 5MB validation | 858.2 / 870.4 | 4944.3 / 4951.7 (hand C) | **+82.4%** |
+| 34KB DOM parse | 30.3 / 30.4 | 33.1 / 33.5 | **+9.3%** |
+| 5MB DOM parse | 834.6 / 853.7 | 2792.7 / 2844.6 | **+70.0%** |
+| 34KB validation | 89.4 / 90.2 | 70.6 / 71.3 (hand C) | -26.5% |
+| 5MB validation | 995.1 / 1006.6 | 5753.8 / 5848.2 (hand C) | **+82.8%** |
 
 | Dimension | anjson native min / med | C control min / med | Ratio (C / anjson med) |
 | --- | ---: | ---: | ---: |
-| Path queries (6 mixed) | 85.4 / 86.4 ns/mix | 262.5 / 264.8 ns/mix | 3.06x |
-| `minify_or` | 26.5 / 26.9 µs/op | 103.2 / 104.2 µs/op | 3.87x |
-| `pretty_or(indent=2)` | 105.9 / 108.5 µs/op | 164.9 / 171.7 µs/op | 1.58x |
-| `escape` | 42.6 / 43.9 µs/op | 63.3 / 65.5 µs/op | 1.49x |
-| `quote` | 40.7 / 43.7 µs/op | 68.0 / 69.7 µs/op | 1.59x |
-| `unescape_or` | 57.8 / 58.1 µs/op | 59.1 / 62.1 µs/op | 1.07x |
+| Path queries (6 mixed) | 117.8 / 118.7 ns/mix | 352.2 / 364.5 ns/mix | 3.07x |
+| `minify_or` | 33.3 / 33.7 µs/op | 141.4 / 148.7 µs/op | 4.41x |
+| `pretty_or(indent=2)` | 139.3 / 140.8 µs/op | 226.1 / 227.8 µs/op | 1.62x |
+| `escape` | 49.3 / 51.0 µs/op | 81.5 / 84.1 µs/op | 1.65x |
+| `quote` | 53.3 / 53.6 µs/op | 84.0 / 86.5 µs/op | 1.61x |
+| `unescape_or` | 43.8 / 45.6 µs/op | 70.1 / 71.9 µs/op | 1.58x |
+| Peak RSS 34KB | 1548 KB | 1720 KB | lower |
+| Peak RSS 5MB | 7172 KB | 11696 KB | lower |
+
+Seven of the eight performance dimensions are ≥30% ahead of their C controls
+and RSS is lower; the 34KB dense parse remains at +9.3% (absolute target
+≤19.0 µs / +30% not met; see [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) for the
+callgrind Ir breakdown and missing shuffle/arena primitives). The measurement
+host has background load, so absolute times drift between passes.
 
 The yyjson C control is built only when an external yyjson source tree is
 provided via `JSON_LIBS_DIR` (see [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md));
