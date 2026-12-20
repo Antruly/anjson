@@ -226,6 +226,122 @@ assert rc == 0 and bytes(out[:n.value]) == b"hi\n"
 lib.anjson_free(doc)
 ```
 
+## Calling the C ABI from AnLang FFI
+
+AnLang programs can call `build/libanjson.so` through `.anlbind` bindings and
+`(call.extern ...)` without embedding the implementation. The complete example
+used by the benchmark lives in `tests/bench/cabi/anjson.anlbind`,
+`tests/bench/cabi/anl_anjson_ffi.anl` and `tests/bench/cabi/x86_64-linux.anlabi`.
+
+A minimal binding:
+
+```text
+(anlbind 1
+  (id bench.anjson)
+  (target "x86_64-unknown-linux-gnu")
+  (c-abi sysv-amd64-v1)
+  (library (runtime-name "libanjson.so") (link-name "anjson"))
+  (functions
+    (fn parse
+      (symbol "anjson_parse")
+      (params (data (ptr-const c-uchar)) (len c-size)
+              (error_offset (ptr c-size)))
+      (ret c-int64) (effects alloc) (unwind none))
+    (fn free
+      (symbol "anjson_free")
+      (params (doc c-int64)) (ret c-void)
+      (effects alloc) (unwind none))
+    (fn path_u64
+      (symbol "anjson_path_u64")
+      (params (doc c-int64) (path (ptr-const c-uchar)) (path_len c-size)
+              (fallback c-uint64))
+      (ret c-uint64) (effects alloc) (unwind none))))
+```
+
+Use a complete target ABI description that declares every C scalar the binding
+references (`c-uchar`, `c-size`, `c-int64`, `c-bool`, ...). The repository
+includes one at `tests/bench/cabi/x86_64-linux.anlabi`; the trimmed
+`examples/hello/x86_64-linux.anlabi` in the AnLangCode snapshot only declares a
+subset of scalars and is not sufficient for these bindings.
+
+Safe wrappers keep raw pointers out of normal AnLang code. Byte buffers are
+built once with `bytes.new` + `bytes.append_str`; `bytes.data_addr` gives the
+`u64` address and `bytes.len` the length, which the wrapper converts with
+`ptr.from_u64` inside `(unsafe ...)`:
+
+```anl
+(anl 1
+  (module example.anjson_ffi)
+  (import "io.anl" (only println_u64))
+  (fn ffi_parse
+    (params (addr u64) (len u64))
+    (ret i64) (effects alloc)
+    (let p (unsafe (ptr.from_u64 u8 addr)))
+    (let err (unsafe (ptr.null u64)))
+    (let doc (unsafe (call.extern bench.anjson parse p len err)))
+    (return doc))
+  (fn ffi_path_u64
+    (params (doc i64) (paddr u64) (plen u64) (fb u64))
+    (ret u64) (effects alloc)
+    (let p (unsafe (ptr.from_u64 u8 paddr)))
+    (let r (unsafe (call.extern bench.anjson path_u64 doc p plen fb)))
+    (return r))
+  (fn mk_bytes
+    (params (s string)) (ret i64) (effects alloc)
+    (let h (bytes.new (str.len s)))
+    (let ok (bytes.append_str h s))
+    (if (not ok) (do (bytes.free h) (return (const i64 0))) (do))
+    (return h))
+  (fn main
+    (params) (ret u32) (effects io alloc)
+    (let jh (call mk_bytes "{\"a\":42}"))
+    (let ph (call mk_bytes "a"))
+    (let doc (call ffi_parse (bytes.data_addr jh) (bytes.len jh)))
+    (let v (call ffi_path_u64 doc (bytes.data_addr ph) (bytes.len ph)
+             (const u64 0)))
+    (call println_u64 v)
+    (unsafe (call.extern bench.anjson free doc))
+    (return (const u32 0))))
+```
+
+`anjson_path_string` follows the same `(ptr, len)` pattern; pass a writable
+buffer (`bytes.new` + `bytes.set_len`) and an 8-byte `size_t` slot as the
+`out_len` pointer, then read the length back with `bytes.load_u64_le`.
+`bytes.data_addr` is invalidated by any later resize/free of that handle, so
+build all input/path handles before taking addresses and keep them alive for
+the duration of the calls.
+
+Emit LLVM IR with the binding environment and link the runtime archive plus
+`libanjson.so`:
+
+```sh
+anlangc ffi-emit-llvm tests/bench/cabi/x86_64-linux.anlabi \
+  tests/bench/cabi/anjson.anlbind app.anl app.ll
+clang -O2 -march=native -x ir app.ll -x none \
+  /path/to/toolchain/libanlangrt.a -Lbuild -lanjson \
+  -lz -ldl -lm -lpthread -o app
+LD_LIBRARY_PATH=build ./app
+```
+
+`anlangc ffi-check <abi> <binding> <file.anl>` validates the binding and
+wrapper without code generation. `make bench-cabi` runs the complete four-way
+(plus bridge and direct-module reference columns) benchmark described in
+[`BENCHMARKS.md`](BENCHMARKS.md); the bridge pattern for C libraries whose API
+is mostly header-inline functions (yyjson) is in `tests/bench/cabi/yyjson_bridge.c`.
+
+## Can anjson export a yyjson-compatible C interface?
+
+Function-level compatibility is possible as an explicit compatibility shim:
+ordinary exported symbols with matching names and signatures (`yyjson_read`,
+`yyjson_doc_free`, `yyjson_doc_get_root`, `yyjson_obj_get`, `yyjson_arr_get`,
+typed getters, ...) could be exported and backed by anjson. A source-level
+drop-in replacement for `yyjson.h` is not practical or worthwhile: the header
+exposes many `yyjson_api_inline` functions and macros that read `yyjson_val`
+fields and flags directly, so replacement would require replicating yyjson's
+value structure layout and internal invariants. The recommended path is to keep
+anjson's independent C API (above), or add a small optional compat shim for the
+common function-level API only.
+
 ## Implementation notes
 
 - **Opaque handle carrier.** The id returned to C is a 16-byte `bytes` handle

@@ -40,9 +40,14 @@ make bench
    peak RSS, stripped binary size and compile time;
 3. `tests/bench/bench_json.py` — cross-language validation/DOM benchmark.
 
+`make bench-cabi` (not part of `make bench` or CI; it rebuilds the shared
+library and compiles several native programs) runs
+`tests/bench/bench_cabi_ffi.py` for the C ABI / FFI overhead benchmark described
+below.
+
 Artifacts are written under `build/`: `bench_dom_parity.json`,
-`bench_json_dimensions.json`, and the temporary `json_bench.json` (removed by
-the script).
+`bench_json_dimensions.json`, `bench_cabi_ffi.json`, and the temporary
+`json_bench.json` (removed by the script).
 
 ### Providing yyjson for the C control
 
@@ -320,6 +325,145 @@ What limits further progress with the available primitives:
    branches are data-dependent (mixed number/string/bool/array/object
    sequences) and account for most of the remaining conditional
    mispredictions; there is no branchless dispatch/call primitive in AnLang.
+
+## C ABI / FFI overhead (`tests/bench/bench_cabi_ffi.py`)
+
+This benchmark measures the cost of crossing the AnLang <-> C boundary on the
+same fixtures and workloads used above. Run it with:
+
+```sh
+make bench-cabi
+# or, with yyjson sources available via JSON_LIBS_DIR:
+python3 tests/bench/bench_cabi_ffi.py
+```
+
+Configurations (each built into a temporary directory; `build/libanjson.so`
+comes from `make lib`):
+
+1. **C -> anjson C API** — `tests/bench/cabi/c_anjson.c`, includes
+   `include/anjson.h`, links `build/libanjson.so` (clang `-O3 -march=native`).
+2. **AnLang -> anjson C API (FFI)** — `tests/bench/cabi/anl_anjson_ffi.anl`
+   with `anjson.anlbind`, emitted by `anlangc ffi-emit-llvm` and linked with
+   `clang -O2 -march=native`, `libanlangrt.a` and `-lanjson`. Input JSON and
+   the 10 path strings are built once outside the timed loop with `bytes.new` +
+   `bytes.append_str`; `bytes.data_addr`/`bytes.len` supply `(ptr, len)` to
+   safe wrappers that use `(unsafe ...)` around `ptr.from_u64` and
+   `call.extern`.
+3. **C -> yyjson native** — `tests/bench/cabi/c_yyjson.c`, directly includes
+   `yyjson.h` and uses inline API plus handwritten traversal (`clang -O3
+   -march=native`, `yyjson.c` compiled separately).
+4. **AnLang -> yyjson bridge (FFI)** — `tests/bench/cabi/yyjson_bridge.c`
+   exports plain functions (`yyjson_bridge_read/free/query_*`) that wrap
+   yyjson's header-inline API and implement the same `/`-path query semantics;
+   `anl_yyjson_ffi.anl` + `yyjson_bridge.anlbind` call them through
+   `ffi-emit-llvm` (linked statically with `yyjson_bridge.o` + `yyjson.o` +
+   `libanlangrt.a`).
+5. **C -> yyjson bridge** — `tests/bench/cabi/c_yyjson_bridge.c` calls the same
+   bridge functions directly from C, separating the bridge/path-walking cost
+   from AnLang FFI overhead.
+6. **AnLang -> anjson direct** — `anl_anjson_direct.anl` imports `src/anjson.anl`
+   and calls `parse_result`/`path_*` in-process (`anlangc build --cpu native`),
+   as a reference column without C ABI wrapping.
+
+Workloads (identical checksums are enforced per run; a mismatch exits
+non-zero):
+
+- **W1** — 34KB dense document parse + free (`anjson_parse`/`anjson_free`,
+  `yyjson_read`/`yyjson_doc_free`).
+- **W2** — 34KB dense document parse + 10 path queries + free. Queries cover
+  object/array/nested paths and `u64`/`i64`-sized numbers, `real`, `bool`,
+  string, container length and type lookups:
+  `items/123/id` (u64), `items/7/name` (string length), `items/12/active`
+  (bool), `items/42/score` (f64), `items` (len), `items/5/meta/ok` (type),
+  `items/100/meta/x` (u64), `items/5/tags` (len), `count` (u64),
+  `items/249/meta/note` (string length). The summed query checksum is `949` per
+  iteration.
+- **W3** — 5MB mixed document parse + free.
+
+Protocol: `taskset -c 0`, 1000 iterations (34KB W1/W2, 50 warmup) and 10
+iterations (5MB W3, 2 warmup), 3 alternating passes of 5 timed rounds each.
+The reported numbers are min and median over all 15 round samples (ns per
+workload iteration). `make lib` builds `libanjson.so` with the toolchain's
+default baseline CPU profile; the C/AnLang FFI programs are compiled with
+`-O2/-O3 -march=native` and the direct-module reference with
+`anlangc build --cpu native`.
+
+Host load average during the recorded run: `[5.42, 5.49, 5.43]` at start and
+`[5.52, 5.50, 5.44]` at end (1/5/15-minute). The host had background load, so
+absolute times and small (<5%) ratios are noisy; checksums were checked on
+every run and all configurations matched.
+
+### Results (ns per workload iteration, min / median)
+
+Checksums are `ok/query_sum` for the final timed round (all configs matched).
+
+| Workload | Configuration | min ns/op | median ns/op | checksum |
+| --- | --- | ---: | ---: | ---: |
+| W1 34KB parse+free | C -> anjson C API | 23970.98 | 24376.15 | 1000/1000 |
+| W1 34KB parse+free | C -> yyjson native | 30702.19 | 31359.52 | 1000/1000 |
+| W1 34KB parse+free | C -> yyjson bridge | 31179.37 | 31740.91 | 1000/1000 |
+| W1 34KB parse+free | AnLang -> anjson C API (FFI) | 23908.31 | 24073.58 | 1000/1000 |
+| W1 34KB parse+free | AnLang -> yyjson bridge (FFI) | 32673.38 | 33341.17 | 1000/1000 |
+| W1 34KB parse+free | AnLang -> anjson direct | 20826.87 | 21290.39 | 1000/1000 |
+| W2 34KB parse+10 queries+free | C -> anjson C API | 27622.13 | 27816.98 | 1000/949000 |
+| W2 34KB parse+10 queries+free | C -> yyjson native | 33626.17 | 34057.35 | 1000/949000 |
+| W2 34KB parse+10 queries+free | C -> yyjson bridge | 33736.26 | 34613.26 | 1000/949000 |
+| W2 34KB parse+10 queries+free | AnLang -> anjson C API (FFI) | 27575.64 | 27694.08 | 1000/949000 |
+| W2 34KB parse+10 queries+free | AnLang -> yyjson bridge (FFI) | 35705.32 | 36077.43 | 1000/949000 |
+| W2 34KB parse+10 queries+free | AnLang -> anjson direct | 23581.42 | 23725.63 | 1000/949000 |
+| W3 5MB parse+free | C -> anjson C API | 1238205.70 | 1277330.80 | 10/10 |
+| W3 5MB parse+free | C -> yyjson native | 2638527.00 | 2702279.60 | 10/10 |
+| W3 5MB parse+free | C -> yyjson bridge | 2630632.70 | 2659384.30 | 10/10 |
+| W3 5MB parse+free | AnLang -> anjson C API (FFI) | 1253543.60 | 1313650.70 | 10/10 |
+| W3 5MB parse+free | AnLang -> yyjson bridge (FFI) | 2627126.60 | 2742895.10 | 10/10 |
+| W3 5MB parse+free | AnLang -> anjson direct | 820778.80 | 860521.70 | 10/10 |
+
+### Derived ratios (numerator / denominator, median unless noted)
+
+| Ratio | W1 min / med | W2 min / med | W3 min / med | Interpretation |
+| --- | ---: | ---: | ---: | --- |
+| AnLang->anjson / C->anjson (`ffi_overhead_anjson`) | 0.997 / 0.988 | 0.998 / 0.996 | 1.012 / 1.028 | AnLang FFI call overhead is within noise of a direct C call (~0-3%), dominated by parse |
+| AnLang->yyjson bridge / C->yyjson bridge (`ffi_overhead_yyjson_bridge`) | 1.048 / 1.050 | 1.058 / 1.042 | 0.999 / 1.031 | Same bridge code behind an AnLang FFI boundary; ~0-5% |
+| C->yyjson bridge / C->yyjson native (`yyjson_bridge_overhead`) | 1.016 / 1.012 | 1.003 / 1.016 | 0.997 / 0.984 | Bridge/path-walking cost is ~0-2% for these workloads |
+| AnLang->yyjson bridge / C->yyjson native | 1.064 / 1.063 | 1.062 / 1.059 | 0.996 / 1.015 | Combined bridge + FFI vs yyjson inline API |
+| C->anjson / C->yyjson native | 0.781 / 0.777 | 0.821 / 0.817 | 0.469 / 0.473 | anjson C ABI is faster than yyjson native (parse dominates) |
+| AnLang->anjson / AnLang->yyjson bridge | 0.732 / 0.722 | 0.772 / 0.768 | 0.477 / 0.479 | Language-side comparison through the same FFI style |
+| AnLang->anjson C ABI / AnLang->anjson direct | 1.148 / 1.131 | 1.169 / 1.167 | 1.527 / 1.527 | C ABI wrapping cost relative to in-process `anjson.anl` |
+| AnLang->anjson direct / C->yyjson native | 0.678 / 0.679 | 0.701 / 0.697 | 0.311 / 0.318 | Pure AnLang module vs yyjson native reference |
+
+### Explanation and bottlenecks
+
+- **Parse dominates every workload.** W1/W2 are ~24-36 µs/op on the 34KB
+  document and W3 is ~0.82-2.74 ms/op on the 5MB document; the FFI boundary
+  (2 calls in W1/W3, 12 in W2) is a few dozen nanoseconds per call and is not
+  measurable against parse at this granularity. The observed AnLang/C ratios
+  for anjson are ~1.0, consistent with the FFI boundary being negligible.
+- **Path query cost.** W2 adds ~3.4 µs for 10 queries in the C/AnLang anjson
+  C ABI columns (`~340 ns/query` including the C API's temporary path-buffer
+  copy via `bytes.new_from_raw`), ~2.4 µs in the direct AnLang column
+  (`~240 ns/query`), and ~2.7-2.9 µs in the yyjson bridge columns
+  (`~270-290 ns/query` for `/`-path walking and typed getters). Path buffers
+  and their `(ptr, len)` pairs are prepared once outside the timed loop, so
+  the cost is the lookup itself, not string construction.
+- **C ABI wrapper overhead vs direct module.** The C API copies the input bytes
+  (`anjson_parse` owns a private copy) and maintains the opaque handle carrier,
+  so W3 (5MB) costs ~1.53x the direct module (`1238` vs `821 µs`), while 34KB
+  is ~1.13-1.17x. Part of the 34KB difference is also that `libanjson.so` from
+  `make lib` uses the toolchain baseline CPU profile while the direct column
+  uses `--cpu native`.
+- **yyjson bridge.** yyjson's public API is largely `yyjson_api_inline` /
+  macros, so AnLang FFI needs the thin `yyjson_bridge.c` shim. Calling the same
+  shim from C is within ~2% of yyjson's native inline API on W1/W3, and
+  AnLang->bridge adds only ~0-5%, confirming that the FFI boundary itself is
+  cheap; the remaining difference vs C->yyjson native is the generic path
+  walker and lack of cross-TU inlining in the bridge.
+- **Limitations.** Measurements are one run on a host with background load
+  (load average ~5.5), so absolute times drift and small ratios are noisy.
+  `bench_cabi_ffi.py` records `load_avg_start`/`load_avg_end` and raw round
+  samples in `build/bench_cabi_ffi.json`. Only Linux ELF x86-64 is covered.
+  The yyjson columns are skipped when yyjson sources are unavailable; the
+  script reports that explicitly. `libanjson.so` is built with `make lib`'s
+  default baseline profile.
 
 ## Cross-language validation benchmark (`tests/bench/bench_json.py`)
 

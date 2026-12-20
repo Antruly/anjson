@@ -33,6 +33,13 @@ Entries are generated from conventional commit subjects.
 
 ### Added
 
+- C ABI / FFI overhead benchmark (`tests/bench/bench_cabi_ffi.py`,
+  `tests/bench/cabi/`, `make bench-cabi`): a four-way comparison of C and
+  AnLang calling the anjson C ABI and yyjson (native inline API, N-API-style
+  thin C bridge for AnLang FFI, plus C->bridge and in-process AnLang reference
+  columns) on identical fixtures/workloads with enforced checksum parity, and
+  documentation of the AnLang `.anlbind` binding/wrapper workflow and yyjson
+  C API compatibility trade-off in `docs/C_API.md` and `docs/BENCHMARKS.md`.
 - C ABI shared library (`build/libanjson.so`, `src/capi.anl`,
   `include/anjson.h`) exporting `anjson_parse`, `anjson_free`, `anjson_type`,
   `anjson_path_type/len/u64/i64/f64/bool/string`, `anjson_validate` and

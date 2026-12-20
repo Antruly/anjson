@@ -67,6 +67,7 @@ make lib                   # build the C ABI shared library (build/libanjson.so)
 make capi-test             # run the C ABI ctypes and C11 smoke tests
 make test                  # check/build + parity (113 cases) + all smoke suites + capi-test
 make bench                 # DOM/validation/query/writer benchmarks (yyjson optional)
+make bench-cabi            # C ABI / FFI overhead benchmark (rebuilds lib; not in CI)
 ```
 
 Toolchain overrides:

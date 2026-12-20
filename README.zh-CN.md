@@ -55,6 +55,7 @@ make lib                   # 构建 C ABI 动态库（build/libanjson.so）
 make capi-test             # 运行 C ABI 的 ctypes 与 C11 smoke 测试
 make test                  # check/build + parity（113 用例）+ 全部 smoke + capi-test
 make bench                 # DOM/校验/查询/写入基准（yyjson 可选）
+make bench-cabi            # C ABI / FFI 开销基准（重建 lib；不加入 CI）
 ```
 
 工具链覆盖：
