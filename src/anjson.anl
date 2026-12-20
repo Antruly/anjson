@@ -1269,6 +1269,29 @@
           (cast wrap u32 bits) (cast wrap u32 (shr bits (const u64 32))))
     (return i))
 
+  (fn parse_string_complex_node
+    (params (s string) (nh i64) (st0 i64) (i0 i64) (n i64) (koff u32)) (ret i64) (effects alloc)
+    (let raw (call scan_string_complex_native s nh st0 i0 n))
+    (if (lt raw (const i64 0)) (do (return raw)) (do))
+    (if (ne (band raw (const i64 4294967296)) (const i64 0)) (do
+      (let off (vec.get_u32 nh (const u64 6) (const u32 0)))
+      (let len (vec.get_u32 nh (const u64 7) (const u32 0)))
+      (call push_node4 nh (const u32 5) koff off len)
+      (return (band raw (const i64 4294967295)))) (do))
+    (let nextp (band raw (const i64 4294967295)))
+    (call push_node4 nh (const u32 5) koff (cast wrap u32 st0)
+          (cast wrap u32 (sub (cast wrap u64 nextp) (add (cast wrap u64 st0) (const u64 1)))))
+    (return nextp))
+
+  (fn decode_key_complex
+    (params (s string) (nh i64) (st0 i64) (i0 i64) (n i64)) (ret i64) (effects alloc)
+    (let raw (call scan_string_complex_native s nh st0 i0 n))
+    (if (lt raw (const i64 0)) (do (return raw)) (do))
+    (if (eq (band raw (const i64 4294967296)) (const i64 0)) (do
+      (let sp (vec.set_u32 nh (const u64 6) (cast wrap u32 st0)))
+      (drop sp)) (do))
+    (return (band raw (const i64 4294967295))))
+
   (fn parse_string_node_native
     (inline)
     (params (s string) (nh i64) (pos u64) (slen u64) (koff u32))
@@ -1279,17 +1302,7 @@
     (if (eq c1 (const u8 34)) (do
       (call push_node4 nh (const u32 5) koff (cast wrap u32 start) (cast wrap u32 (sub r start)))
       (return (cast wrap i64 (add r (const u64 1))))) (do))
-    (let raw (call scan_string_complex_native s nh (cast wrap i64 start) (cast wrap i64 r) (cast wrap i64 slen)))
-    (if (lt raw (const i64 0)) (do (return (const i64 -1))) (do))
-    (if (ne (band raw (const i64 4294967296)) (const i64 0)) (do
-      (let off (vec.get_u32 nh (const u64 6) (const u32 0)))
-      (let len (vec.get_u32 nh (const u64 7) (const u32 0)))
-      (call push_node4 nh (const u32 5) koff off len)
-      (return (band raw (const i64 4294967295)))) (do))
-    (let nextp (band raw (const i64 4294967295)))
-    (call push_node4 nh (const u32 5) koff (cast wrap u32 start)
-          (cast wrap u32 (sub (cast wrap u64 nextp) (add start (const u64 1)))))
-    (return nextp))
+    (return (call parse_string_complex_node s nh (cast wrap i64 start) (cast wrap i64 r) (cast wrap i64 slen) koff)))
 
   (fn parse_scalar_native
     (inline)
@@ -1419,13 +1432,10 @@
               (if (eq kc (const u8 34)) (do
                 (set pkey_off (cast wrap u32 kstart))
                 (set pos (add kr (const u64 1)))) (do
-                (let kraw (call scan_string_complex_native s nh (cast wrap i64 kstart) (cast wrap i64 kr) (cast wrap i64 slen)))
-                (if (lt kraw (const i64 0)) (do (return (const i64 -1))) (do))
-                (if (ne (band kraw (const i64 4294967296)) (const i64 0)) (do
-                  (set pkey_off (vec.get_u32 nh (const u64 6) (const u32 0)))
-                  (set pos (cast wrap u64 (band kraw (const i64 4294967295))))) (do
-                  (set pkey_off (cast wrap u32 kstart))
-                  (set pos (cast wrap u64 (band kraw (const i64 4294967295))))))))
+                (let kn (call decode_key_complex s nh (cast wrap i64 kstart) (cast wrap i64 kr) (cast wrap i64 slen)))
+                (if (lt kn (const i64 0)) (do (return (const i64 -1))) (do))
+                (set pkey_off (vec.get_u32 nh (const u64 6) (const u32 0)))
+                (set pos (cast wrap u64 kn))))
               (set c (str.byte_at s pos))
               (if (ne c (const u8 58)) (do
                 (if (le c (const u8 32))
