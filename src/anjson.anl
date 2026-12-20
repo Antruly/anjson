@@ -771,7 +771,7 @@
   ;   6 pin_lo (also tmp string off during decode), 7 pin_hi (tmp string len),
   ;   8 cache_lo, 9 cache_hi, 10 path_cache_lo, 11 path_cache_hi
   ; Nodes start at index 12, stride 4:
-  ;   kf (kind | neg<<4), key_off, a, b
+  ;   kf (kind | neg<<4 | negzero<<5), key_off, a, b
   ;   kinds: 1 null, 2 bool, 3 int, 4 real, 5 string, 6 array, 7 object
   ;   scalar: a/b hold payload (int lo/hi, string/real off/len, bool)
   ;   container after close: a = next_sibling, b = child_count; first child = idx+1
@@ -1307,7 +1307,9 @@
     (let nflag (const u32 0))
     (if neg (do
       (set bits (sub (const u64 0) mag))
-      (if (ne mag (const u64 0)) (do (set nflag (const u32 16))) (do))) (do
+      (if (ne mag (const u64 0))
+        (do (set nflag (const u32 16)))
+        (do (set nflag (const u32 32))))) (do
       (set bits mag)))
     (call push_node4 nh (bor (const u32 3) nflag) koff
           (cast wrap u32 bits) (cast wrap u32 (shr bits (const u64 32))))
@@ -2182,6 +2184,140 @@
           (return (const i64 -1))))))))
     (call path_cache_put_native h path plen node)
     (return node))
+
+  ; ---- Node-level DOM API ----
+  ; These functions address a node by its index in the document handle's node
+  ; arena. They validate the handle and node bounds and return the documented
+  ; fallback when a node is missing or has a different kind.
+
+  (fn node_valid_at
+    (private)
+    (params (h i64) (idx i64)) (ret bool) (effects alloc)
+    (if (not (call valid_handle_native h))
+      (do (return (const bool false))) (do))
+    (if (lt idx (const i64 0))
+      (do (return (const bool false))) (do))
+    (let cnt (cast wrap i64 (vec.get_u32 h (const u64 5) (const u32 0))))
+    (return (lt idx cnt)))
+
+  (fn node_count_of
+    (doc "return the number of nodes in a document handle, or -1 for an invalid handle")
+    (params (h i64)) (ret i64) (effects alloc)
+    (if (not (call valid_handle_native h))
+      (do (return (const i64 -1))) (do))
+    (return (cast wrap i64 (vec.get_u32 h (const u64 5) (const u32 0)))))
+
+  (fn node_root_of
+    (doc "return the root node index of a document handle, or -1 for an invalid handle")
+    (params (h i64)) (ret i64) (effects alloc)
+    (if (not (call valid_handle_native h))
+      (do (return (const i64 -1))) (do))
+    (let root (cast wrap i64 (vec.get_u32 h (const u64 4) (const u32 0))))
+    (let cnt (cast wrap i64 (vec.get_u32 h (const u64 5) (const u32 0))))
+    (if (or (lt root (const i64 0)) (ge root cnt))
+      (do (return (const i64 -1))) (do))
+    (return root))
+
+  (fn node_kind
+    (doc "return the internal node kind (1 null, 2 bool, 3 int, 4 real, 5 string, 6 array, 7 object), or 0 for an invalid node")
+    (params (h i64) (idx i64)) (ret u32) (effects alloc)
+    (if (not (call node_valid_at h idx))
+      (do (return (const u32 0))) (do))
+    (return (band (call node_word h idx (const u64 0)) (const u32 7))))
+
+  (fn node_is_signed
+    (doc "return whether an integer node was written with a negative sign (including -0)")
+    (params (h i64) (idx i64)) (ret bool) (effects alloc)
+    (if (ne (call node_kind h idx) (const u32 3))
+      (do (return (const bool false))) (do))
+    (let kf (call node_word h idx (const u64 0)))
+    (return (ne (band kf (const u32 48)) (const u32 0))))
+
+  (fn node_str_escaped
+    (doc "return whether a string node required escape decoding (subtype NONE rather than NOESC)")
+    (params (h i64) (idx i64)) (ret bool) (effects alloc)
+    (if (ne (call node_kind h idx) (const u32 5))
+      (do (return (const bool false))) (do))
+    (let off (call node_word h idx (const u64 2)))
+    (return (ne (band off (const u32 2147483648)) (const u32 0))))
+
+  (fn node_len
+    (doc "return the byte length of a string node or element count of an array/object node, 0 for other kinds, or -1 for an invalid node")
+    (params (h i64) (idx i64)) (ret i64) (effects alloc)
+    (let kind (call node_kind h idx))
+    (if (eq kind (const u32 0)) (do (return (const i64 -1))) (do))
+    (if (or (eq kind (const u32 5))
+            (or (eq kind (const u32 6)) (eq kind (const u32 7))))
+      (do (return (cast wrap i64 (call node_word h idx (const u64 3))))) (do))
+    (return (const i64 0)))
+
+  (fn node_bool
+    (doc "return the boolean value of a bool node, or false for other kinds/invalid nodes")
+    (params (h i64) (idx i64)) (ret bool) (effects alloc)
+    (if (ne (call node_kind h idx) (const u32 2))
+      (do (return (const bool false))) (do))
+    (return (ne (call node_word h idx (const u64 2)) (const u32 0))))
+
+  (fn node_u64
+    (doc "return the 64-bit bit pattern of an integer node, or 0 for other kinds/invalid nodes")
+    (params (h i64) (idx i64)) (ret u64) (effects alloc)
+    (if (ne (call node_kind h idx) (const u32 3))
+      (do (return (const u64 0))) (do))
+    (let lo (call node_word h idx (const u64 2)))
+    (let hi (call node_word h idx (const u64 3)))
+    (return (bor (cast wrap u64 lo) (shl (cast wrap u64 hi) (const u64 32)))))
+
+  (fn node_i64
+    (doc "return an integer node interpreted as signed 64-bit, or 0 for other kinds/invalid nodes")
+    (params (h i64) (idx i64)) (ret i64) (effects alloc)
+    (return (cast wrap i64 (call node_u64 h idx))))
+
+  (fn node_f64
+    (doc "return the double value of a real node, or 0.0 for other kinds/invalid nodes")
+    (params (h i64) (idx i64)) (ret f64) (effects alloc)
+    (if (ne (call node_kind h idx) (const u32 4))
+      (do (return (const f64 0.0))) (do))
+    (let off (call node_word h idx (const u64 2)))
+    (let len (call node_word h idx (const u64 3)))
+    (let pid (call source_pin_of h))
+    (let src (str.pinned pid))
+    (return (call fast_f64_or_native src (cast wrap u64 off) (cast wrap u64 len) (const f64 0.0))))
+
+  (fn node_string
+    (doc "return the decoded string value of a string node, or an empty string for other kinds/invalid nodes")
+    (params (h i64) (idx i64)) (ret string) (effects alloc)
+    (if (ne (call node_kind h idx) (const u32 5))
+      (do (return "")) (do))
+    (let off (call node_word h idx (const u64 2)))
+    (let len (call node_word h idx (const u64 3)))
+    (if (ne (band off (const u32 2147483648)) (const u32 0)) (do
+      (let sh (call src_handle_of h))
+      (let base (band off (const u32 2147483647)))
+      (return (vec.slice_to_string_u32 sh (cast wrap u64 base) (cast wrap u64 len)))) (do))
+    (let pid (call source_pin_of h))
+    (let src (str.pinned pid))
+    (return (str.slice src (cast wrap u64 off) (cast wrap u64 len))))
+
+  (fn node_child_key
+    (doc "find an object member by exact decoded key bytes; returns the value node index or -1")
+    (params (h i64) (obj_idx i64) (key string)) (ret i64) (effects alloc)
+    (if (not (call node_valid_at h obj_idx))
+      (do (return (const i64 -1))) (do))
+    (if (ne (band (call node_word h obj_idx (const u64 0)) (const u32 7)) (const u32 7))
+      (do (return (const i64 -1))) (do))
+    (let pid (call source_pin_of h))
+    (let src (str.pinned pid))
+    (let sh (call src_handle_of h))
+    (return (call find_member h src sh obj_idx key (const i64 0) (cast wrap i64 (str.len key)))))
+
+  (fn node_child_index
+    (doc "return the child node index at an array index, or -1 if out of range/not an array")
+    (params (h i64) (arr_idx i64) (idx u64)) (ret i64) (effects alloc)
+    (if (not (call node_valid_at h arr_idx))
+      (do (return (const i64 -1))) (do))
+    (if (ne (band (call node_word h arr_idx (const u64 0)) (const u32 7)) (const u32 6))
+      (do (return (const i64 -1))) (do))
+    (return (call array_child h arr_idx idx)))
 
   (fn path_type
     (params (h i64) (path string)) (ret u32) (effects alloc)

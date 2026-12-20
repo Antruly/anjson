@@ -1,0 +1,602 @@
+(anl 1
+  (module anjson.yyjson_compat)
+  (import "../../../src/anjson.anl"
+    (only parse_result free_handle node_count_of node_root_of node_kind
+          node_is_signed node_str_escaped node_len node_bool node_u64
+          node_f64 node_string node_child_key node_child_index))
+
+  ; yyjson-compatible C ABI subset implemented on top of anjson's UTF-8 DOM.
+  ; Public C symbols use the exact names and signatures of yyjson 0.13.0's
+  ; read/query subset (see compat/yyjson/yyjson.h).
+  ;
+  ; Pointer model: there are no module globals, so a document is a fixed
+  ; bytes buffer (meta) whose data address is returned as yyjson_doc*. Values
+  ; are proxies in a zero-initialized fixed bytes pool owned by the document:
+  ;   24 bytes: doc_addr u64, node_index u64, cached_cstr_addr u64.
+  ; Values are created lazily on demand (root/object/array lookups) and stay
+  ; valid until yyjson_doc_free(). Meta layout (64 bytes):
+  ;   0 dom_handle, 8 input_bytes_handle, 16 proxy_bytes_handle,
+  ;   24 proxy_data_addr, 32 cache_head_handle, 40 root_node_index,
+  ;   48 node_count, 56 self_meta_handle.
+  ; Cached yyjson_get_str() strings are bytes handles linked through their
+  ; first 8 bytes; the NUL-terminated string bytes start at offset 8.
+
+  (fn rd_u64
+    (private)
+    (params (addr u64)) (ret u64) (effects alloc)
+    (let p (unsafe (ptr.from_u64 u64 addr)))
+    (return (unsafe (ptr.load p))))
+
+  (fn wr_u64
+    (private)
+    (params (addr u64) (v u64)) (ret unit) (effects alloc)
+    (let p (unsafe (ptr.from_u64 u64 addr)))
+    (unsafe (ptr.store p v))
+    (return (const unit)))
+
+  (fn ptr_addr
+    (private)
+    (params (p (rawptr u8))) (ret u64) (effects alloc) (safety unsafe)
+    (if (unsafe (ptr.is_null p))
+      (do (return (const u64 0))) (do))
+    (return (unsafe (ptr.to_u64 p))))
+
+  (fn addr_ptr
+    (private)
+    (params (a u64)) (ret (rawptr u8)) (effects alloc) (safety unsafe)
+    (if (eq a (const u64 0))
+      (do (return (unsafe (ptr.null u8)))) (do))
+    (return (unsafe (ptr.from_u64 u8 a))))
+
+  (fn raw_byte
+    (private)
+    (params (addr u64)) (ret u8) (effects alloc)
+    (let p (unsafe (ptr.from_u64 u8 addr)))
+    (return (unsafe (ptr.load p))))
+
+  (fn cstr_len
+    (private)
+    (params (addr u64)) (ret u64) (effects alloc)
+    (let p0 (unsafe (ptr.from_u64 u8 addr)))
+    (let i (const u64 0))
+    (let b (const u8 1))
+    (let done (const bool false))
+    (while (not done) (do
+      (let q (unsafe (ptr.offset p0 (cast wrap i64 i))))
+      (set b (unsafe (ptr.load q)))
+      (if (eq b (const u8 0))
+        (do (set done (const bool true)))
+        (do (set i (add i (const u64 1)))))))
+    (return i))
+
+  (fn proxy_for
+    (private)
+    (params (doc_addr u64) (idx i64)) (ret u64) (effects alloc)
+    (let base (call rd_u64 (add doc_addr (const u64 24))))
+    (let pa (add base (mul (cast wrap u64 idx) (const u64 24))))
+    (call wr_u64 pa doc_addr)
+    (call wr_u64 (add pa (const u64 8)) (cast wrap u64 idx))
+    (return pa))
+
+  (fn val_doc_addr
+    (private)
+    (params (vaddr u64)) (ret u64) (effects alloc)
+    (if (eq vaddr (const u64 0))
+      (do (return (const u64 0))) (do))
+    (return (call rd_u64 vaddr)))
+
+  (fn val_dom
+    (private)
+    (params (vaddr u64)) (ret i64) (effects alloc)
+    (if (eq vaddr (const u64 0))
+      (do (return (const i64 0))) (do))
+    (let doc (call rd_u64 vaddr))
+    (if (eq doc (const u64 0))
+      (do (return (const i64 0))) (do))
+    (return (cast wrap i64 (call rd_u64 doc))))
+
+  (fn val_idx
+    (private)
+    (params (vaddr u64)) (ret i64) (effects alloc)
+    (if (eq vaddr (const u64 0))
+      (do (return (const i64 -1))) (do))
+    (return (cast wrap i64 (call rd_u64 (add vaddr (const u64 8))))))
+
+  (fn val_kind
+    (private)
+    (params (vaddr u64)) (ret u32) (effects alloc)
+    (if (eq vaddr (const u64 0))
+      (do (return (const u32 0))) (do))
+    (let dom (call val_dom vaddr))
+    (if (le dom (const i64 0))
+      (do (return (const u32 0))) (do))
+    (return (call node_kind dom (call val_idx vaddr))))
+
+  (fn doc_create
+    (private)
+    (params (dom i64) (hb i64)) (ret u64) (effects alloc)
+    (let cnt (call node_count_of dom))
+    (let root (call node_root_of dom))
+    (if (or (lt cnt (const i64 1)) (lt root (const i64 0)))
+      (do (return (const u64 0))) (do))
+    (let psize (mul (cast wrap u64 cnt) (const u64 24)))
+    (let ph (bytes.new psize))
+    (if (le ph (const i64 0))
+      (do (return (const u64 0))) (do))
+    (let psl (bytes.set_len ph psize))
+    (if (not psl)
+      (do (bytes.free ph) (return (const u64 0))) (do))
+    (let parch (bytes.data_addr ph))
+    (if (eq parch (const u64 0))
+      (do (bytes.free ph) (return (const u64 0))) (do))
+    (let mh (bytes.new (const u64 64)))
+    (if (le mh (const i64 0))
+      (do (bytes.free ph) (return (const u64 0))) (do))
+    (let msl (bytes.set_len mh (const u64 64)))
+    (if (not msl)
+      (do (bytes.free mh) (bytes.free ph) (return (const u64 0))) (do))
+    (let mar (bytes.data_addr mh))
+    (if (eq mar (const u64 0))
+      (do (bytes.free mh) (bytes.free ph) (return (const u64 0))) (do))
+    (call wr_u64 (add mar (const u64 0)) (cast wrap u64 dom))
+    (call wr_u64 (add mar (const u64 8)) (cast wrap u64 hb))
+    (call wr_u64 (add mar (const u64 16)) (cast wrap u64 ph))
+    (call wr_u64 (add mar (const u64 24)) parch)
+    (call wr_u64 (add mar (const u64 32)) (const u64 0))
+    (call wr_u64 (add mar (const u64 40)) (cast wrap u64 root))
+    (call wr_u64 (add mar (const u64 48)) (cast wrap u64 cnt))
+    (call wr_u64 (add mar (const u64 56)) (cast wrap u64 mh))
+    (return mar))
+
+  (fn doc_free_addr
+    (private)
+    (params (doc_addr u64)) (ret unit) (effects alloc)
+    (if (eq doc_addr (const u64 0))
+      (do (return (const unit))) (do))
+    (let mh (cast wrap i64 (call rd_u64 (add doc_addr (const u64 56)))))
+    (if (le mh (const i64 0))
+      (do (return (const unit))) (do))
+    (let cur (call rd_u64 (add doc_addr (const u64 32))))
+    (while (ne cur (const u64 0)) (do
+      (let ch (cast wrap i64 cur))
+      (let nxt (bytes.load_u64_le ch (const u64 0) (const u64 0)))
+      (bytes.free ch)
+      (set cur nxt)))
+    (let ph (cast wrap i64 (call rd_u64 (add doc_addr (const u64 16)))))
+    (if (gt ph (const i64 0)) (do (bytes.free ph)) (do))
+    (let dom (cast wrap i64 (call rd_u64 (add doc_addr (const u64 0)))))
+    (if (gt dom (const i64 0)) (do (call free_handle dom)) (do))
+    (let hb (cast wrap i64 (call rd_u64 (add doc_addr (const u64 8)))))
+    (if (gt hb (const i64 0)) (do (bytes.free hb)) (do))
+    (bytes.free mh)
+    (return (const unit)))
+
+  (fn get_str_addr
+    (private)
+    (params (vaddr u64)) (ret u64) (effects alloc)
+    (if (ne (call val_kind vaddr) (const u32 5))
+      (do (return (const u64 0))) (do))
+    (let cached (call rd_u64 (add vaddr (const u64 16))))
+    (if (ne cached (const u64 0))
+      (do (return cached)) (do))
+    (let doc (call val_doc_addr vaddr))
+    (let dom (cast wrap i64 (call rd_u64 doc)))
+    (let idx (call val_idx vaddr))
+    (let s (call node_string dom idx))
+    (let n (str.len s))
+    (let total (add n (const u64 9)))
+    (let h (bytes.new total))
+    (if (le h (const i64 0))
+      (do (return (const u64 0))) (do))
+    (let sl (bytes.set_len h total))
+    (if (not sl)
+      (do (bytes.free h) (return (const u64 0))) (do))
+    (let old (call rd_u64 (add doc (const u64 32))))
+    (let ok1 (bytes.store_u64_le h (const u64 0) old))
+    (let ok2 (bytes.copy_from_str h (const u64 8) s (const u64 0) n))
+    (let ok3 (bytes.set_u8 h (add n (const u64 8)) (const u32 0)))
+    (if (not (and ok1 (and ok2 ok3)))
+      (do (bytes.free h) (return (const u64 0))) (do))
+    (call wr_u64 (add doc (const u64 32)) (cast wrap u64 h))
+    (let par (bytes.data_addr h))
+    (if (eq par (const u64 0))
+      (do (return (const u64 0))) (do))
+    (let ptr (add par (const u64 8)))
+    (call wr_u64 (add vaddr (const u64 16)) ptr)
+    (return ptr))
+
+  (fn obj_getn_addr
+    (private)
+    (params (vaddr u64) (kaddr u64) (klen u64)) (ret u64) (effects alloc)
+    (if (or (eq vaddr (const u64 0)) (eq kaddr (const u64 0)))
+      (do (return (const u64 0))) (do))
+    (if (ne (call val_kind vaddr) (const u32 7))
+      (do (return (const u64 0))) (do))
+    (let kp (unsafe (ptr.from_u64 u8 kaddr)))
+    (let hb (unsafe (bytes.new_from_raw kp klen)))
+    (if (le hb (const i64 0))
+      (do (return (const u64 0))) (do))
+    (let ks (bytes.as_string hb (const u64 0) klen))
+    (let dom (call val_dom vaddr))
+    (let idx (call val_idx vaddr))
+    (let child (call node_child_key dom idx ks))
+    (bytes.free hb)
+    (if (lt child (const i64 0))
+      (do (return (const u64 0))) (do))
+    (return (call proxy_for (call val_doc_addr vaddr) child)))
+
+  (fn arr_get_addr
+    (private)
+    (params (vaddr u64) (idx u64)) (ret u64) (effects alloc)
+    (if (eq vaddr (const u64 0))
+      (do (return (const u64 0))) (do))
+    (if (ne (call val_kind vaddr) (const u32 6))
+      (do (return (const u64 0))) (do))
+    (let dom (call val_dom vaddr))
+    (let an (call val_idx vaddr))
+    (let child (call node_child_index dom an idx))
+    (if (lt child (const i64 0))
+      (do (return (const u64 0))) (do))
+    (return (call proxy_for (call val_doc_addr vaddr) child)))
+
+  (fn arr_last_addr
+    (private)
+    (params (vaddr u64)) (ret u64) (effects alloc)
+    (if (eq vaddr (const u64 0))
+      (do (return (const u64 0))) (do))
+    (if (ne (call val_kind vaddr) (const u32 6))
+      (do (return (const u64 0))) (do))
+    (let dom (call val_dom vaddr))
+    (let an (call val_idx vaddr))
+    (let n (call node_len dom an))
+    (if (le n (const i64 0))
+      (do (return (const u64 0))) (do))
+    (let child (call node_child_index dom an (cast wrap u64 (sub n (const i64 1)))))
+    (if (lt child (const i64 0))
+      (do (return (const u64 0))) (do))
+    (return (call proxy_for (call val_doc_addr vaddr) child)))
+
+  (fn equals_strn_impl
+    (private)
+    (params (vaddr u64) (kaddr u64) (klen u64)) (ret bool) (effects alloc)
+    (if (or (eq vaddr (const u64 0)) (eq kaddr (const u64 0)))
+      (do (return (const bool false))) (do))
+    (if (ne (call val_kind vaddr) (const u32 5))
+      (do (return (const bool false))) (do))
+    (let dom (call val_dom vaddr))
+    (let idx (call val_idx vaddr))
+    (let s (call node_string dom idx))
+    (let n (str.len s))
+    (if (ne n klen)
+      (do (return (const bool false))) (do))
+    (let i (const u64 0))
+    (while (lt i klen) (do
+      (if (ne (str.byte_at s i) (call raw_byte (add kaddr i)))
+        (do (return (const bool false))) (do))
+      (set i (add i (const u64 1)))))
+    (return (const bool true)))
+
+  ; ---- Exported yyjson 0.13.0 compatible subset ----
+
+  (fn yyjson_read
+    (doc "parse JSON bytes; flg must be YYJSON_READ_NOFLAG (0); returns NULL on failure")
+    (params (dat (rawptr u8)) (len u64) (flg u32))
+    (ret (rawptr u8)) (effects alloc) (safety unsafe) (export c)
+    (if (ne flg (const u32 0))
+      (do (return (unsafe (ptr.null u8)))) (do))
+    (if (or (unsafe (ptr.is_null dat)) (eq len (const u64 0)))
+      (do (return (unsafe (ptr.null u8)))) (do))
+    (if (gt len (const u64 281474976710656))
+      (do (return (unsafe (ptr.null u8)))) (do))
+    (let hb (unsafe (bytes.new_from_raw dat len)))
+    (if (le hb (const i64 0))
+      (do (return (unsafe (ptr.null u8)))) (do))
+    (let s (bytes.as_string hb (const u64 0) len))
+    (let res (call parse_result s))
+    (let mar (const u64 0))
+    (match res
+      (ok dom) (do
+        (let mh (call doc_create dom hb))
+        (if (eq mh (const u64 0))
+          (do
+            (call free_handle dom)
+            (bytes.free hb)
+            (set mar (const u64 0)))
+          (do (set mar mh)))
+        (const unit))
+      (err off) (do
+        (drop off)
+        (bytes.free hb)
+        (set mar (const u64 0))
+        (const unit)))
+    (return (call addr_ptr mar)))
+
+  (fn yyjson_doc_free
+    (doc "release a document and all values/strings owned by it; NULL is a no-op")
+    (params (doc (rawptr u8)))
+    (ret unit) (effects alloc) (safety unsafe) (export c)
+    (let a (call ptr_addr doc))
+    (if (ne a (const u64 0))
+      (do (call doc_free_addr a)) (do))
+    (return (const unit)))
+
+  (fn yyjson_doc_get_root
+    (doc "return the root value pointer, or NULL for a NULL document")
+    (params (doc (rawptr u8)))
+    (ret (rawptr u8)) (effects alloc) (safety unsafe) (export c)
+    (let a (call ptr_addr doc))
+    (if (eq a (const u64 0))
+      (do (return (unsafe (ptr.null u8)))) (do))
+    (let root (call rd_u64 (add a (const u64 40))))
+    (return (call addr_ptr (call proxy_for a (cast wrap i64 root)))))
+
+  (fn yyjson_obj_get
+    (doc "look up a NUL-terminated key in an object value")
+    (params (obj (rawptr u8)) (key (rawptr u8)))
+    (ret (rawptr u8)) (effects alloc) (safety unsafe) (export c)
+    (let v (call ptr_addr obj))
+    (let k (call ptr_addr key))
+    (if (or (eq v (const u64 0)) (eq k (const u64 0)))
+      (do (return (unsafe (ptr.null u8)))) (do))
+    (let n (call cstr_len k))
+    (return (call addr_ptr (call obj_getn_addr v k n))))
+
+  (fn yyjson_obj_getn
+    (doc "look up a key of explicit byte length in an object value")
+    (params (obj (rawptr u8)) (key (rawptr u8)) (key_len u64))
+    (ret (rawptr u8)) (effects alloc) (safety unsafe) (export c)
+    (let v (call ptr_addr obj))
+    (let k (call ptr_addr key))
+    (return (call addr_ptr (call obj_getn_addr v k key_len))))
+
+  (fn yyjson_arr_get
+    (doc "return the array element at idx, or NULL when missing/out of range")
+    (params (arr (rawptr u8)) (idx u64))
+    (ret (rawptr u8)) (effects alloc) (safety unsafe) (export c)
+    (let v (call ptr_addr arr))
+    (return (call addr_ptr (call arr_get_addr v idx))))
+
+  (fn yyjson_arr_get_first
+    (doc "return the first array element, or NULL when empty/not an array")
+    (params (arr (rawptr u8)))
+    (ret (rawptr u8)) (effects alloc) (safety unsafe) (export c)
+    (return (call addr_ptr (call arr_get_addr (call ptr_addr arr) (const u64 0)))))
+
+  (fn yyjson_arr_get_last
+    (doc "return the last array element, or NULL when empty/not an array")
+    (params (arr (rawptr u8)))
+    (ret (rawptr u8)) (effects alloc) (safety unsafe) (export c)
+    (return (call addr_ptr (call arr_last_addr (call ptr_addr arr)))))
+
+  (fn yyjson_obj_size
+    (doc "return the number of key-value pairs in an object, or 0 otherwise")
+    (params (obj (rawptr u8)))
+    (ret u64) (effects alloc) (safety unsafe) (export c)
+    (let v (call ptr_addr obj))
+    (if (ne (call val_kind v) (const u32 7))
+      (do (return (const u64 0))) (do))
+    (let n (call node_len (call val_dom v) (call val_idx v)))
+    (if (lt n (const i64 0))
+      (do (return (const u64 0))) (do))
+    (return (cast wrap u64 n)))
+
+  (fn yyjson_arr_size
+    (doc "return the number of elements in an array, or 0 otherwise")
+    (params (arr (rawptr u8)))
+    (ret u64) (effects alloc) (safety unsafe) (export c)
+    (let v (call ptr_addr arr))
+    (if (ne (call val_kind v) (const u32 6))
+      (do (return (const u64 0))) (do))
+    (let n (call node_len (call val_dom v) (call val_idx v)))
+    (if (lt n (const i64 0))
+      (do (return (const u64 0))) (do))
+    (return (cast wrap u64 n)))
+
+  (fn yyjson_is_null
+    (doc "whether val is JSON null")
+    (params (val (rawptr u8)))
+    (ret bool) (effects alloc) (safety unsafe) (export c)
+    (return (eq (call val_kind (call ptr_addr val)) (const u32 1))))
+
+  (fn yyjson_is_true
+    (doc "whether val is JSON true")
+    (params (val (rawptr u8)))
+    (ret bool) (effects alloc) (safety unsafe) (export c)
+    (let v (call ptr_addr val))
+    (if (ne (call val_kind v) (const u32 2))
+      (do (return (const bool false))) (do))
+    (return (call node_bool (call val_dom v) (call val_idx v))))
+
+  (fn yyjson_is_false
+    (doc "whether val is JSON false")
+    (params (val (rawptr u8)))
+    (ret bool) (effects alloc) (safety unsafe) (export c)
+    (let v (call ptr_addr val))
+    (if (ne (call val_kind v) (const u32 2))
+      (do (return (const bool false))) (do))
+    (return (not (call node_bool (call val_dom v) (call val_idx v)))))
+
+  (fn yyjson_is_bool
+    (doc "whether val is JSON true/false")
+    (params (val (rawptr u8)))
+    (ret bool) (effects alloc) (safety unsafe) (export c)
+    (return (eq (call val_kind (call ptr_addr val)) (const u32 2))))
+
+  (fn yyjson_is_int
+    (doc "whether val is a JSON integer (uint or sint)")
+    (params (val (rawptr u8)))
+    (ret bool) (effects alloc) (safety unsafe) (export c)
+    (return (eq (call val_kind (call ptr_addr val)) (const u32 3))))
+
+  (fn yyjson_is_sint
+    (doc "whether val is a signed integer")
+    (params (val (rawptr u8)))
+    (ret bool) (effects alloc) (safety unsafe) (export c)
+    (let v (call ptr_addr val))
+    (if (ne (call val_kind v) (const u32 3))
+      (do (return (const bool false))) (do))
+    (return (call node_is_signed (call val_dom v) (call val_idx v))))
+
+  (fn yyjson_is_uint
+    (doc "whether val is an unsigned integer")
+    (params (val (rawptr u8)))
+    (ret bool) (effects alloc) (safety unsafe) (export c)
+    (let v (call ptr_addr val))
+    (if (ne (call val_kind v) (const u32 3))
+      (do (return (const bool false))) (do))
+    (return (not (call node_is_signed (call val_dom v) (call val_idx v)))))
+
+  (fn yyjson_is_real
+    (doc "whether val is a real number")
+    (params (val (rawptr u8)))
+    (ret bool) (effects alloc) (safety unsafe) (export c)
+    (return (eq (call val_kind (call ptr_addr val)) (const u32 4))))
+
+  (fn yyjson_is_num
+    (doc "whether val is a number (int or real)")
+    (params (val (rawptr u8)))
+    (ret bool) (effects alloc) (safety unsafe) (export c)
+    (let k (call val_kind (call ptr_addr val)))
+    (return (or (eq k (const u32 3)) (eq k (const u32 4)))))
+
+  (fn yyjson_is_str
+    (doc "whether val is a JSON string")
+    (params (val (rawptr u8)))
+    (ret bool) (effects alloc) (safety unsafe) (export c)
+    (return (eq (call val_kind (call ptr_addr val)) (const u32 5))))
+
+  (fn yyjson_is_arr
+    (doc "whether val is a JSON array")
+    (params (val (rawptr u8)))
+    (ret bool) (effects alloc) (safety unsafe) (export c)
+    (return (eq (call val_kind (call ptr_addr val)) (const u32 6))))
+
+  (fn yyjson_is_obj
+    (doc "whether val is a JSON object")
+    (params (val (rawptr u8)))
+    (ret bool) (effects alloc) (safety unsafe) (export c)
+    (return (eq (call val_kind (call ptr_addr val)) (const u32 7))))
+
+  (fn yyjson_get_type
+    (doc "return the yyjson_type code of val, or YYJSON_TYPE_NONE for NULL")
+    (params (val (rawptr u8)))
+    (ret u8) (effects alloc) (safety unsafe) (export c)
+    (let k (call val_kind (call ptr_addr val)))
+    (if (eq k (const u32 1)) (do (return (const u8 2))) (do))
+    (if (eq k (const u32 2)) (do (return (const u8 3))) (do))
+    (if (or (eq k (const u32 3)) (eq k (const u32 4)))
+      (do (return (const u8 4))) (do))
+    (if (eq k (const u32 5)) (do (return (const u8 5))) (do))
+    (if (eq k (const u32 6)) (do (return (const u8 6))) (do))
+    (if (eq k (const u32 7)) (do (return (const u8 7))) (do))
+    (return (const u8 0)))
+
+  (fn yyjson_get_subtype
+    (doc "return the yyjson_subtype bits of val, or YYJSON_SUBTYPE_NONE for NULL")
+    (params (val (rawptr u8)))
+    (ret u8) (effects alloc) (safety unsafe) (export c)
+    (let v (call ptr_addr val))
+    (let k (call val_kind v))
+    (let dom (call val_dom v))
+    (let idx (call val_idx v))
+    (if (eq k (const u32 2)) (do
+      (if (call node_bool dom idx)
+        (do (return (const u8 8))) (do))
+      (return (const u8 0))) (do))
+    (if (eq k (const u32 3)) (do
+      (if (call node_is_signed dom idx)
+        (do (return (const u8 8))) (do))
+      (return (const u8 0))) (do))
+    (if (eq k (const u32 4)) (do (return (const u8 16))) (do))
+    (if (eq k (const u32 5)) (do
+      (if (call node_str_escaped dom idx)
+        (do (return (const u8 0))) (do))
+      (return (const u8 8))) (do))
+    (return (const u8 0)))
+
+  (fn yyjson_get_len
+    (doc "return string byte length or array/object element count; 0 for NULL/other values")
+    (params (val (rawptr u8)))
+    (ret u64) (effects alloc) (safety unsafe) (export c)
+    (let v (call ptr_addr val))
+    (if (eq v (const u64 0))
+      (do (return (const u64 0))) (do))
+    (let dom (call val_dom v))
+    (if (le dom (const i64 0))
+      (do (return (const u64 0))) (do))
+    (let n (call node_len dom (call val_idx v)))
+    (if (lt n (const i64 0))
+      (do (return (const u64 0))) (do))
+    (return (cast wrap u64 n)))
+
+  (fn yyjson_get_int
+    (doc "return an integer value cast to int (may truncate); 0 for non-integers")
+    (params (val (rawptr u8)))
+    (ret i32) (effects alloc) (safety unsafe) (export c)
+    (let v (call ptr_addr val))
+    (if (ne (call val_kind v) (const u32 3))
+      (do (return (const i32 0))) (do))
+    (let bits (call node_u64 (call val_dom v) (call val_idx v)))
+    (return (cast wrap i32 (cast wrap i64 bits))))
+
+  (fn yyjson_get_sint
+    (doc "return an integer value as signed 64-bit; 0 for non-integers")
+    (params (val (rawptr u8)))
+    (ret i64) (effects alloc) (safety unsafe) (export c)
+    (let v (call ptr_addr val))
+    (if (ne (call val_kind v) (const u32 3))
+      (do (return (const i64 0))) (do))
+    (let bits (call node_u64 (call val_dom v) (call val_idx v)))
+    (return (cast wrap i64 bits)))
+
+  (fn yyjson_get_uint
+    (doc "return an integer value as unsigned 64-bit; 0 for non-integers")
+    (params (val (rawptr u8)))
+    (ret u64) (effects alloc) (safety unsafe) (export c)
+    (let v (call ptr_addr val))
+    (if (ne (call val_kind v) (const u32 3))
+      (do (return (const u64 0))) (do))
+    (return (call node_u64 (call val_dom v) (call val_idx v))))
+
+  (fn yyjson_get_real
+    (doc "return a real value as double; 0.0 for non-reals")
+    (params (val (rawptr u8)))
+    (ret f64) (effects alloc) (safety unsafe) (export c)
+    (let v (call ptr_addr val))
+    (if (ne (call val_kind v) (const u32 4))
+      (do (return (const f64 0.0))) (do))
+    (return (call node_f64 (call val_dom v) (call val_idx v))))
+
+  (fn yyjson_get_bool
+    (doc "return a bool value; false for non-bools")
+    (params (val (rawptr u8)))
+    (ret bool) (effects alloc) (safety unsafe) (export c)
+    (let v (call ptr_addr val))
+    (if (ne (call val_kind v) (const u32 2))
+      (do (return (const bool false))) (do))
+    (return (call node_bool (call val_dom v) (call val_idx v))))
+
+  (fn yyjson_get_str
+    (doc "return the NUL-terminated decoded string of a string value, or NULL")
+    (params (val (rawptr u8)))
+    (ret (rawptr u8)) (effects alloc) (safety unsafe) (export c)
+    (let v (call ptr_addr val))
+    (return (call addr_ptr (call get_str_addr v))))
+
+  (fn yyjson_equals_str
+    (doc "whether val is a string equal to a NUL-terminated C string")
+    (params (val (rawptr u8)) (str (rawptr u8)))
+    (ret bool) (effects alloc) (safety unsafe) (export c)
+    (let v (call ptr_addr val))
+    (let k (call ptr_addr str))
+    (if (or (eq v (const u64 0)) (eq k (const u64 0)))
+      (do (return (const bool false))) (do))
+    (let n (call cstr_len k))
+    (return (call equals_strn_impl v k n)))
+
+  (fn yyjson_equals_strn
+    (doc "whether val is a string equal to a byte range of explicit length")
+    (params (val (rawptr u8)) (str (rawptr u8)) (len u64))
+    (ret bool) (effects alloc) (safety unsafe) (export c)
+    (return (call equals_strn_impl (call ptr_addr val) (call ptr_addr str) len)))
+)
