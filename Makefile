@@ -13,7 +13,7 @@ BENCH_ANL := tests/bench/json/bench.anl \
              tests/bench/json/bench_query_inproc.anl \
              tests/bench/json/bench_valid_inproc.anl
 
-.PHONY: all check build test parity smoke bench clean
+.PHONY: all check build test parity smoke bench lib capi-test clean
 
 all: build
 
@@ -22,13 +22,29 @@ prepare:
 
 check:
 	$(ANLANGC) check src/anjson.anl
+	$(ANLANGC) check src/capi.anl
 	$(ANLANGC) check tests/build_smoke.anl
 	@for f in $(BENCH_ANL); do $(ANLANGC) check "$$f" || exit 1; done
 
 build: prepare
 	$(ANLANGC) build tests/build_smoke.anl -o $(BUILD)/anjson_smoke
 
-test: check build parity smoke
+lib: $(BUILD)/libanjson.so
+
+$(BUILD)/libanjson.so: src/capi.anl src/anjson.anl | prepare
+	$(ANLANGC) build --shared src/capi.anl -o $@
+
+capi-test: lib
+	python3 tests/capi_smoke.py
+	@if command -v $(CC) >/dev/null 2>&1; then \
+		$(CC) -std=c11 -O2 -Iinclude tests/capi_c_smoke.c -L$(BUILD) -lanjson \
+			-Wl,-rpath,'$$ORIGIN' -lm -o $(BUILD)/capi_c_smoke && \
+		./$(BUILD)/capi_c_smoke; \
+	else \
+		echo "capi-test: C compiler '$(CC)' not found; skipped C smoke"; \
+	fi
+
+test: check build parity smoke capi-test
 
 parity:
 	python3 tests/json_native_parity.py

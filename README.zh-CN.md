@@ -49,9 +49,11 @@ anjson 在单个无依赖 AnLang 模块 `src/anjson.anl` 中实现了完整的�
 可覆盖：
 
 ```sh
-make check                 # 静态检查库与基准 harness
+make check                 # 静态检查库、C ABI 包装层与基准 harness
 make build                 # 构建 smoke 程序
-make test                  # check/build + parity（113 用例）+ 全部 smoke
+make lib                   # 构建 C ABI 动态库（build/libanjson.so）
+make capi-test             # 运行 C ABI 的 ctypes 与 C11 smoke 测试
+make test                  # check/build + parity（113 用例）+ 全部 smoke + capi-test
 make bench                 # DOM/校验/查询/写入基准（yyjson 可选）
 ```
 
@@ -99,6 +101,83 @@ JSON_LIBS_DIR ?= /home/zwy/projects/anjson-refs
 导出的全部 90 个声明均以相同名称和签名保留；完整导出列表与语义见
 [`docs/API.md`](docs/API.md)，可执行示例见 `tests/`。
 
+## C ABI / 其他语言调用
+
+`make lib` 使用 `anlangc build --shared` 构建 `build/libanjson.so`。
+`src/capi.anl`（`(module anjson.capi)`）导出 12 个 C 符号，声明见
+[`include/anjson.h`](include/anjson.h)，完整参考见
+[`docs/C_API.md`](docs/C_API.md)。工具链需包含 `build --shared` 与原始内存桥接
+原语（`bytes.new_from_raw`、`bytes.copy_to_raw`、`bytes.append_raw`），当前由
+AnLang 的 `feat/c-abi-shared` 分支提供。
+
+```sh
+make lib
+cc -std=c11 -O2 -Iinclude app.c -Lbuild -lanjson -Wl,-rpath,'$ORIGIN' -o app
+./app
+make capi-test
+```
+
+最小 C 示例：
+
+```c
+#include "anjson.h"
+#include <stdio.h>
+#include <string.h>
+
+int main(void) {
+    const char *json = "{\"a\":42,\"b\":\"hi\"}";
+    size_t err = 0;
+    int64_t doc = anjson_parse((const uint8_t *)json, strlen(json), &err);
+    if (doc <= 0) return 1;
+    printf("a=%llu\n", (unsigned long long)anjson_path_u64(
+        doc, (const uint8_t *)"a", 1, 0));
+    uint8_t buf[16];
+    size_t n = 0;
+    if (anjson_path_string(doc, (const uint8_t *)"b", 1, buf, sizeof(buf), &n) == ANJSON_OK)
+        printf("b=%.*s\n", (int)n, (char *)buf);
+    anjson_free(doc);
+    return 0;
+}
+```
+
+最小 Python `ctypes` 示例：
+
+```python
+import ctypes
+lib = ctypes.CDLL("build/libanjson.so")
+lib.anjson_parse.argtypes = [ctypes.c_void_p, ctypes.c_size_t,
+                             ctypes.POINTER(ctypes.c_size_t)]
+lib.anjson_parse.restype = ctypes.c_int64
+lib.anjson_path_string.argtypes = [ctypes.c_int64, ctypes.c_void_p,
+                                   ctypes.c_size_t, ctypes.c_void_p,
+                                   ctypes.c_size_t,
+                                   ctypes.POINTER(ctypes.c_size_t)]
+lib.anjson_path_string.restype = ctypes.c_int64
+lib.anjson_free.argtypes = [ctypes.c_int64]
+
+data = b'{"a":42,"b":"hi\n"}'
+err = ctypes.c_size_t(0)
+doc = lib.anjson_parse(data, len(data), ctypes.byref(err))
+assert doc > 0 and err.value == 0
+out = (ctypes.c_ubyte * 16)()
+n = ctypes.c_size_t(0)
+assert lib.anjson_path_string(doc, b"b", 1, out, 16, ctypes.byref(n)) == 0
+assert bytes(out[:n.value]) == b"hi\n"
+lib.anjson_free(doc)
+```
+
+所有权与缓冲语义：`anjson_parse` 返回不透明句柄（`> 0`），同时拥有 DOM 与输入的
+私有副本；用 `anjson_free` 释放一次（`<= 0` 无操作）。输入缓冲会被复制，调用返回后
+可立即复用。`anjson_path_string` 与 `anjson_minify` 写入调用方缓冲：成功时
+`*out_len` 为字节数（不含可选的结尾 NUL）；仅当 `out != NULL` 且 `cap >= len + 1`
+时写入 NUL；`ANJSON_ERR_BUFFER_TOO_SMALL`（-5）不修改 `out`，并把 `*out_len` 设为
+所需长度；`out == NULL, cap == 0` 用于查询长度。
+
+限制：AnLang `string` 不能出现在 `(export c)` 签名中，因此字符串统一按
+`(pointer, length)` 字节缓冲传递；句柄为单线程对象，运行时内部没有锁，多线程同时
+调用时需外部同步；当前产物仅支持 Linux ELF x86-64。完整 API 表、错误码/类型码与
+示例见 [`docs/C_API.md`](docs/C_API.md)。
+
 ## 基准测试
 
 测量环境：Linux x86_64（Intel Core Ultra 5 125H，clang 18.1.3，`taskset -c 0`
@@ -144,12 +223,14 @@ AnLang、C（clang/gcc）、C++（clang++/g++）、Python 通过；Rust 在该�
 
 Pre-1.0，仍在开发中。在 Linux x86_64 与固定 AnLang 工具链快照下全部套件通过：
 113 用例原生/解释器一致性（`deep=2000/10000`、`reuse=1000`、ASan 泄漏检查）、转义/
-查询路径/写入/反转义/JSON Pointer smoke，以及基准 harness。已知限制与编译器原语缺口见
+查询路径/写入/反转义/JSON Pointer smoke、C ABI 的 ctypes/C11 smoke
+（`make capi-test`），以及基准 harness。已知限制与编译器原语缺口见
 [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md)。
 
 ## 文档
 
 - [`docs/API.md`](docs/API.md) — API 参考与完整导出列表。
+- [`docs/C_API.md`](docs/C_API.md) — C ABI 头文件、错误码、所有权与 C/Python 示例。
 - [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) — 基准输入、协议、结果与 C 对照配置。
 - [`CONTRIBUTING.md`](CONTRIBUTING.md)、[`GOVERNANCE.md`](GOVERNANCE.md)、
   [`SECURITY.md`](SECURITY.md)、[`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md)、

@@ -33,6 +33,13 @@ Entries are generated from conventional commit subjects.
 
 ### Added
 
+- C ABI shared library (`build/libanjson.so`, `src/capi.anl`,
+  `include/anjson.h`) exporting `anjson_parse`, `anjson_free`, `anjson_type`,
+  `anjson_path_type/len/u64/i64/f64/bool/string`, `anjson_validate` and
+  `anjson_minify` with opaque document handles, caller-supplied output
+  buffers and consistent error/type codes; build via `make lib` and test via
+  `make capi-test` (Python ctypes and C11 smoke tests). Documented in
+  `docs/C_API.md` and both READMEs; CI builds and tests the shared library.
 - Repository rules, bilingual READMEs, API reference and benchmark report:
   `README.md` / `README.zh-CN.md`, `docs/API.md`, `docs/BENCHMARKS.md`,
   `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `GOVERNANCE.md`,

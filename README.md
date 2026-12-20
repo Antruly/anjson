@@ -61,9 +61,11 @@ Requirements: the AnLang toolchain (`anlangc` plus standard library). The
 Makefile defaults to a local workspace snapshot and can be overridden:
 
 ```sh
-make check                 # static check of the library and harnesses
+make check                 # static check of the library, C ABI wrapper and harnesses
 make build                 # build the smoke program
-make test                  # check/build + parity (113 cases) + all smoke suites
+make lib                   # build the C ABI shared library (build/libanjson.so)
+make capi-test             # run the C ABI ctypes and C11 smoke tests
+make test                  # check/build + parity (113 cases) + all smoke suites + capi-test
 make bench                 # DOM/validation/query/writer benchmarks (yyjson optional)
 ```
 
@@ -112,6 +114,88 @@ Minimal program:
 All 90 declarations exported by the original `std.json` module are retained
 with identical names and signatures; see [`docs/API.md`](docs/API.md) for the
 full export list and semantics, and `tests/` for executable examples.
+
+## C ABI / calling from other languages
+
+`make lib` builds `build/libanjson.so` with `anlangc build --shared`. The
+wrapper in `src/capi.anl` (`(module anjson.capi)`) exports 12 C symbols
+declared in [`include/anjson.h`](include/anjson.h); the full reference is in
+[`docs/C_API.md`](docs/C_API.md). The toolchain must include `build --shared`
+and the raw-memory bridge primitives (`bytes.new_from_raw`,
+`bytes.copy_to_raw`, `bytes.append_raw`), currently provided by the AnLang
+`feat/c-abi-shared` branch.
+
+```sh
+make lib
+cc -std=c11 -O2 -Iinclude app.c -Lbuild -lanjson -Wl,-rpath,'$ORIGIN' -o app
+./app
+make capi-test
+```
+
+Minimal C:
+
+```c
+#include "anjson.h"
+#include <stdio.h>
+#include <string.h>
+
+int main(void) {
+    const char *json = "{\"a\":42,\"b\":\"hi\"}";
+    size_t err = 0;
+    int64_t doc = anjson_parse((const uint8_t *)json, strlen(json), &err);
+    if (doc <= 0) return 1;
+    printf("a=%llu\n", (unsigned long long)anjson_path_u64(
+        doc, (const uint8_t *)"a", 1, 0));
+    uint8_t buf[16];
+    size_t n = 0;
+    if (anjson_path_string(doc, (const uint8_t *)"b", 1, buf, sizeof(buf), &n) == ANJSON_OK)
+        printf("b=%.*s\n", (int)n, (char *)buf);
+    anjson_free(doc);
+    return 0;
+}
+```
+
+Minimal Python `ctypes`:
+
+```python
+import ctypes
+lib = ctypes.CDLL("build/libanjson.so")
+lib.anjson_parse.argtypes = [ctypes.c_void_p, ctypes.c_size_t,
+                             ctypes.POINTER(ctypes.c_size_t)]
+lib.anjson_parse.restype = ctypes.c_int64
+lib.anjson_path_string.argtypes = [ctypes.c_int64, ctypes.c_void_p,
+                                   ctypes.c_size_t, ctypes.c_void_p,
+                                   ctypes.c_size_t,
+                                   ctypes.POINTER(ctypes.c_size_t)]
+lib.anjson_path_string.restype = ctypes.c_int64
+lib.anjson_free.argtypes = [ctypes.c_int64]
+
+data = b'{"a":42,"b":"hi\n"}'
+err = ctypes.c_size_t(0)
+doc = lib.anjson_parse(data, len(data), ctypes.byref(err))
+assert doc > 0 and err.value == 0
+out = (ctypes.c_ubyte * 16)()
+n = ctypes.c_size_t(0)
+assert lib.anjson_path_string(doc, b"b", 1, out, 16, ctypes.byref(n)) == 0
+assert bytes(out[:n.value]) == b"hi\n"
+lib.anjson_free(doc)
+```
+
+Ownership and buffer semantics: `anjson_parse` returns an opaque handle (`> 0`)
+that owns the DOM and a private copy of the input; release it once with
+`anjson_free` (`<= 0` is a no-op). Input buffers are copied and may be reused
+immediately. `anjson_path_string` and `anjson_minify` write into caller buffers:
+on success `*out_len` is the byte length excluding an optional trailing NUL,
+which is written only when `out != NULL` and `cap >= len + 1`;
+`ANJSON_ERR_BUFFER_TOO_SMALL` (-5) leaves `out` untouched and sets `*out_len`
+to the required length; `out == NULL, cap == 0` is a size query.
+
+Limitations: AnLang `string` values cannot appear in `(export c)` signatures,
+so all strings cross as `(pointer, length)` byte buffers; handles are
+single-threaded objects and the runtime has no internal lock, so synchronize
+external calls if using multiple threads; current output is Linux ELF x86-64.
+The full API table, error/type codes and examples are in
+[`docs/C_API.md`](docs/C_API.md).
 
 ## Benchmarks
 
@@ -168,13 +252,16 @@ the Go toolchain is not installed.
 Pre-1.0 and under active development. All suites pass on Linux x86_64 with the
 pinned AnLang toolchain snapshot: 113-case native/interpreter parity
 (`deep=2000/10000`, `reuse=1000`, ASan leak checks), smoke suites for escaping,
-query paths, writers, unescaping and JSON Pointer, and the benchmark harnesses.
+query paths, writers, unescaping and JSON Pointer, the C ABI ctypes/C11 smoke
+tests (`make capi-test`), and the benchmark harnesses.
 Known limitations and missing compiler primitives are discussed in
 [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
 ## Documentation
 
 - [`docs/API.md`](docs/API.md) — API reference and full export list.
+- [`docs/C_API.md`](docs/C_API.md) — C ABI header, error codes, ownership and
+  C/Python examples.
 - [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) — benchmark inputs, protocol, raw
   results and C-control setup.
 - [`CONTRIBUTING.md`](CONTRIBUTING.md), [`GOVERNANCE.md`](GOVERNANCE.md),
