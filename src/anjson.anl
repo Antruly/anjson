@@ -1435,19 +1435,51 @@
     (params (s string) (nh i64) (pos u64) (slen u64) (c u8)) (ret i64) (effects alloc)
     (return (call parse_scalar_native s nh pos slen c (const u32 0))))
 
+  (fn clean_quote_mask32
+    (private)
+    (inline)
+    (params (s string) (p u64) (slen u64)) (ret u64) (effects alloc)
+    (if (gt (add p (const u64 34)) slen) (do (return (const u64 0))) (do))
+    (let v (simd.load_str32_unchecked s p))
+    (let qm (simd.movemask (simd.eq v (simd.splat_u8_32 (const u32 34)))))
+    (let bad (simd.movemask (simd.or (simd.eq v (simd.splat_u8_32 (const u32 92)))
+                         (simd.gt (simd.sub_u8_32 v (const u32 32))
+                                  (simd.splat_u8_32 (const u32 95))))))
+    (if (eq bad (const u32 0))
+      (do (return (cast wrap u64 qm))) (do))
+    (return (const u64 0)))
+
+  (fn find_string_end_fast
+    (private)
+    (inline)
+    (params (s string) (start u64) (slen u64)) (ret i64) (effects alloc)
+    (if (le start (sub slen (const u64 16))) (do
+      (let v (simd.load_str16_unchecked s start))
+      (let qm (simd.movemask (simd.eq v (simd.splat_u8 (const u32 34)))))
+      (let bad (simd.movemask (simd.or (simd.eq v (simd.splat_u8 (const u32 92)))
+                         (simd.gt (simd.sub_u8_16 v (const u32 32))
+                                  (simd.splat_u8 (const u32 95))))))
+      (if (and (ne qm (const u32 0)) (eq bad (const u32 0)))
+        (do (return (cast wrap i64 (add start (cast wrap u64 (bit.ctz_u32 qm))))))
+        (do))) (do))
+    (let r (str.find_special s start (const u32 34) (const u32 92) (const u32 32) (const u32 127)))
+    (if (ge r slen) (do (return (const i64 0))) (do))
+    (if (eq (str.byte_at_unchecked s r) (const u32 34))
+      (do (return (cast wrap i64 r))) (do))
+    (return (sub (const i64 0) (add (cast wrap i64 r) (const i64 1)))))
+
   (fn find_key_end_fast
     (private)
     (inline)
     (params (s string) (kstart u64) (slen u64)) (ret u64) (effects alloc)
     (if (le kstart (sub slen (const u64 18))) (do
       (let v (simd.load_str16_unchecked s kstart))
-      (let h (simd.eq v (simd.splat_u8 (const u32 34))))
-      (set h (simd.or h (simd.eq v (simd.splat_u8 (const u32 92)))))
-      (set h (simd.or h (simd.gt (simd.sub_u8_16 v (const u32 32))
-                                 (simd.splat_u8 (const u32 95)))))
-      (let m (simd.movemask h))
-      (if (ne m (const u32 0))
-        (do (return (add kstart (cast wrap u64 (bit.ctz_u32 m)))))
+      (let qm (simd.movemask (simd.eq v (simd.splat_u8 (const u32 34)))))
+      (let bad (simd.movemask (simd.or (simd.eq v (simd.splat_u8 (const u32 92)))
+                         (simd.gt (simd.sub_u8_16 v (const u32 32))
+                                  (simd.splat_u8 (const u32 95))))))
+      (if (and (ne qm (const u32 0)) (eq bad (const u32 0)))
+        (do (return (add kstart (cast wrap u64 (bit.ctz_u32 qm)))))
         (do))) (do))
     (let r (str.find_special s kstart (const u32 34) (const u32 92) (const u32 32) (const u32 127)))
     (if (ge r (sub slen (const u64 2))) (do (return (const u64 0))) (do))
@@ -1518,11 +1550,29 @@
     (if (ge pos slen) (do (return (const i64 -2))) (do))
     (set c (cast wrap u8 (str.byte_at_unchecked s pos)))
     (if (eq c close_ch) (do (return (const i64 -2))) (do))
+    (let mbase (const u64 0))
+    (let mm (const u32 0))
+    (let mvalid (const bool false))
     (while (const bool true) (do
       (if (ne (band cur_state (const u32 2147483648)) (const u32 0)) (do
         (if (ne c (const u8 34)) (do (return (const i64 -2))) (do))
         (let kstart (add pos (const u64 1)))
-        (let kr (call find_key_end_fast s kstart slen))
+        (let kc_off (sub kstart mbase))
+        (let kc_r (shr mm (band (cast wrap u32 kc_off) (const u32 31))))
+        (let kc_hit (and mvalid (and (lt kc_off (const u64 32)) (ne kc_r (const u32 0)))))
+        (let kr (if kc_hit
+                     (add kstart (cast wrap u64 (bit.ctz_u32 kc_r)))
+                     (const u64 0)))
+        (if (eq kr (const u64 0)) (do
+            (let kc_wm (call clean_quote_mask32 s kstart slen))
+            (set mvalid (ne kc_wm (const u64 0)))
+            (if mvalid (do
+                (set mbase kstart)
+                (set mm (cast wrap u32 kc_wm))
+                (set kr (add kstart (cast wrap u64 (bit.ctz_u32 mm)))))
+              (do
+                (set kr (call find_key_end_fast s kstart slen)))))
+          (do))
         (if (ne (str.load_u16_le_unchecked s kr) (const u32 14882))
           (do (return (const i64 -2))) (do))
         (set pkey_off (cast wrap u32 kstart))
@@ -1530,24 +1580,42 @@
         (set c (cast wrap u8 (str.byte_at_unchecked s pos)))) (do))
       (if (eq c (const u8 34)) (do
         (let start (add pos (const u64 1)))
-        (let r (str.find_special s start (const u32 34) (const u32 92) (const u32 32) (const u32 127)))
-        (if (ge r slen) (do (return (const i64 -2))) (do))
-        (if (eq (str.byte_at_unchecked s r) (const u32 34)) (do
-          (call node_write_u4 naddr (const u32 5) pkey_off
-                (cast wrap u32 start) (cast wrap u32 (sub r start)))
-          (set ncount (add ncount (const u64 1)))
-          (set naddr (add naddr (const u64 16)))
-          (set res (cast wrap i64 (add r (const u64 1))))) (do
+        (let sc_off (sub start mbase))
+        (let sc_r (shr mm (band (cast wrap u32 sc_off) (const u32 31))))
+        (let sc_hit (and mvalid (and (lt sc_off (const u64 32)) (ne sc_r (const u32 0)))))
+        (let rv (if sc_hit
+                     (cast wrap i64 (add start (cast wrap u64 (bit.ctz_u32 sc_r))))
+                     (const i64 0)))
+        (if (eq rv (const i64 0)) (do
+            (let sc_wm (call clean_quote_mask32 s start slen))
+            (set mvalid (ne sc_wm (const u64 0)))
+            (if mvalid (do
+                (set mbase start)
+                (set mm (cast wrap u32 sc_wm))
+                (set rv (cast wrap i64 (add start (cast wrap u64 (bit.ctz_u32 mm))))))
+              (do
+                (set rv (call find_string_end_fast s start slen)))))
+          (do))
+        (if (lt rv (const i64 0)) (do
+          (let rr (cast wrap u64 (sub (sub (const i64 0) rv) (const i64 1))))
           (let slc (vec.set_len_u32 nh (add (const u64 12) (shl ncount (const u64 2)))))
           (drop slc)
           (let rs (call parse_string_complex_node s nh
-                        (cast wrap i64 start) (cast wrap i64 r)
+                        (cast wrap i64 start) (cast wrap i64 rr)
                         (cast wrap i64 slen) pkey_off))
           (if (lt rs (const i64 0)) (do (return (const i64 -2))) (do))
           (set res rs)
           (set ncount (add ncount (const u64 1)))
           (set nbase (add (vec.data_addr_u32 nh) (const u64 48)))
-          (set naddr (add nbase (shl ncount (const u64 4)))))))
+          (set naddr (add nbase (shl ncount (const u64 4)))))
+          (do
+            (if (eq rv (const i64 0)) (do (return (const i64 -2))) (do))
+            (let rq (cast wrap u64 rv))
+            (call node_write_u4 naddr (const u32 5) pkey_off
+                  (cast wrap u32 start) (cast wrap u32 (sub rq start)))
+            (set ncount (add ncount (const u64 1)))
+            (set naddr (add naddr (const u64 16)))
+            (set res (cast wrap i64 (add rq (const u64 1)))))))
         (do
           (if (and (ge c (const u8 48)) (le c (const u8 57))) (do
             (let rn (call parse_number_node_fast s nh pos slen c pkey_off naddr))
