@@ -7595,6 +7595,7 @@
         (let b (call v2_validate_utf8 s start (add start qp)))
         (if (ge b (const i64 0)) (do (return (const i64 -1))) (do)))
       (do))
+    (call raw_store_u8 (add inaddr (add start qp)) (const u32 0))
     (return (cast wrap i64 (add start qp))))
 
   (fn v3_decode_string
@@ -7698,6 +7699,7 @@
       (set c (str.byte_at_unchecked s sp))
       (if (eq c (const u32 34))
         (do
+          (call raw_store_u8 (add inaddr dst) (const u32 0))
           (call raw_store_u64 outaddr (cast wrap u64 start))
           (call raw_store_u64 (add outaddr (const u64 8)) (sub dst start))
           (call raw_store_u64 (add outaddr (const u64 16))
