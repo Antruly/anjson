@@ -49,6 +49,16 @@ Entries are generated from conventional commit subjects.
   removing the mode flag and redundant separator reloads.
 - Mark internal fast-parse helpers private.
 
+- Add a cached-window strict parser (`parse_doc_strict_v2`) for strict
+  default/INSITU/pool reads: 64-byte quote/backslash/control/high-byte mask
+  cache reused across adjacent strings, UTF-8 validation for high-byte
+  strings without escape-decoder fallback, 32-byte digit-mask number parsing
+  with a small-integer path, inline short-whitespace path, and header-scratch
+  DOM capacity/ownership state. Record the 3x15 evidence round in
+  `results/evidence_insitu_pool_opt2.json/.csv`, `docs/EVIDENCE.md` §12 and
+  `docs/BENCHMARKS.md` (0/12 representative corpora full-pass either mode;
+  34KB free and 5MB default RSS targets still missed).
+
 ### Fixed
 
 - Fix quote-mask scanning so newline/high bytes after a closing quote no

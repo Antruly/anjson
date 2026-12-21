@@ -356,10 +356,12 @@ arrays and objects, differential fuzz (2000 cases, seed 20261221, plus a
 yyjson flag differential (0 acceptance/value differences across bits 0..14),
 and the benchmark harnesses including `make bench-corpora`.
 The latest INSITU/pool evidence round raw data is
-`results/evidence_insitu_pool_final.json/.csv` (EVIDENCE §11): on the 12
-representative corpora 0/12 pass all five insitu and 0/12 all five pool
-<=0.769x ratios; 34KB isolated free minimum is 47-51 ns vs 45.9 ns target and
-5MB default peak RSS is 12188 KB vs yyjson-default 11860 KB in that run.
+`results/evidence_insitu_pool_opt2.json/.csv` (EVIDENCE §12; 3 passes x 15
+rounds): on the 12 representative corpora 0/12 pass all five insitu and 0/12
+all five pool <=0.769x ratios (partial passes 19/60 and 23/60; `5m` stress
+passes 5/5 both modes); 34KB isolated free minimum is 48.9 ns vs the 45.9 ns
+target and 5MB default peak RSS is 12068 KB vs yyjson-default 11700 KB in
+that run (both recorded as unmet). The earlier round is kept in EVIDENCE §11.
 Known limitations and missing compiler primitives are discussed in
 [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) and
 [`docs/VALIDATION.md`](docs/VALIDATION.md).

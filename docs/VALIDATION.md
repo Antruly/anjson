@@ -654,3 +654,31 @@ mismatches, flag differential 3,240 pairs with 0 acceptance/value differences
 (321 offset differences), 89 JSON5 files with 0 diffs, parity 113
 cases/deep=2000/10000/reuse=1000 ASan under relaxed ulimit, fuzz 2000 normal +
 200 ASan, pool 1000-cycle VmRSS delta 0 KB (1792 -> 1792 KB).
+
+### Second follow-up round results
+
+The second follow-up round (`results/evidence_insitu_pool_opt2.json/.csv`,
+EVIDENCE §12) replaces the strict default/INSITU/pool parser with the
+cached-window `parse_doc_strict_v2` and records 3 alternating passes x 15
+rounds. The 12 representative corpora still do **not** reach all five metrics
+<=0.769x on either mode (0/12 full-pass each; partial passes 19/60 INSITU and
+23/60 pool; query and pool-free pass most cells, parse/parse+free still miss on
+string/whitespace-heavy corpora and pool parse includes the input copy). 34KB
+isolated free minimum was 48.9 ns on CPU2 (56.6 ns loaded CPU0; tiny `{}`
+floor 32.3-37.4 ns) vs the 45.9 ns target; 5MB default peak RSS was 12068 KB vs
+yyjson-default 11700 KB (insitu 12140 vs 11860 KB; pool 12164 vs 12080 KB;
+recorded as unmet with run variance in §11).
+
+Correctness after the final changes (`7a3fdf8`): `make check build lib
+builder-test capi-test read-modes-test yyjson-compat-test` passed
+(`capi_smoke 92`, `capi_c_smoke 82`, `builder_smoke 789`,
+`builder_c_smoke 64`, `json_read_modes_smoke 1008`, `read_modes_c_smoke
+3379`, `yyjson_compat_c_smoke 487`/33 symbols); `json_smoke.py`,
+`json_corpus.py` (43 cases), `json_query_smoke.py`, `json_writer_smoke.py`,
+`json_unescape_smoke.py`, `json_pointer_smoke.py` passed; JSONTestSuite 318
+files y 95/95, n 188/188, i accepted 6/rejected 29, 318/318 native consistency,
+mode sweep 0 mismatches; flag differential 3,240 pairs 0 acceptance/value
+diffs and 89 JSON5 files 0 diffs; parity 113 cases with deep=2000/10000 and
+reuse=1000 passed under relaxed `ulimit -v`; fuzz 2000 normal + 200 ASan passed;
+pool 1000-cycle VmRSS delta 0 KB (1796 -> 1796 KB). ASan tests require relaxed
+`ulimit -v` because the shadow mapping does not fit under the 2 GiB cap.

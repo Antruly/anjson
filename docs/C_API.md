@@ -572,6 +572,16 @@ same-source benchmark comparison.
   buffer. Output is appended through the output `bytes` handle; `reset()`
   truncates it to zero without shrinking capacity. `data()`/`len()` borrow the
   handle only when the root value is complete and no sticky error is set.
+- **Strict read parser.** Default `anjson_parse` (small-document single blob
+  and runtime path), `anjson_parse_ex`/`anjson_parse_insitu` and pool parses
+  with no read flags use the cached-window strict parser
+  (`parse_doc_strict_v2`): keys/value strings reuse a 64-byte SIMD mask window,
+  high-byte strings are UTF-8 validated without the escape decoder, simple
+  integer/decimal tokens use a 32-byte digit mask, and DOM capacity/ownership
+  live in header scratch. Behaviour, node/layout, query results, mutation
+  semantics and 1-based error offsets are unchanged; inputs with read flags
+  still use the in-place flag parser, and inputs above 16,777,215 bytes use
+  the legacy path.
 - **Exported symbols.** Only the functions listed above are exported:
 
   ```text

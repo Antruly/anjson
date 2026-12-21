@@ -314,10 +314,11 @@ JSONTestSuite 一致性（318 文件：95 `y_`、188 `n_`、35 `i_`；
 （bits 0..14 接受/值差异 0），以及含 `make bench-corpora` 的基准
 harness；基线证据在 `results/evidence_insitu_pool.json/.csv` 与
 [`docs/EVIDENCE.md`](docs/EVIDENCE.md) §10，最新一轮在
-`results/evidence_insitu_pool_final.json/.csv` 与 §11。12 个代表语料中 insitu 与
-pool 均 0/12 全部指标达到 ≤0.769x（5m pool 5/5、typescript/geojson insitu 4/5）；
-34KB 独立 free 最小值 47–51 ns（目标 45.9 ns），5MB 默认峰值 RSS 12188 KB vs
-yyjson-default 11860 KB（均如实未达）。已知限制与编译器原语缺口见
+`results/evidence_insitu_pool_opt2.json/.csv` 与 §12（3 passes × 15 rounds；
+上一轮在 §11）。12 个代表语料中 insitu 与 pool 均 0/12 全部指标达到
+≤0.769x（部分指标通过 19/60 与 23/60；5m 压力语料两种模式均 5/5）；
+34KB 独立 free 最小值 48.9 ns（目标 45.9 ns），5MB 默认峰值 RSS 12068 KB vs
+yyjson-default 11700 KB（均如实未达）。已知限制与编译器原语缺口见
 [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) 与
 [`docs/VALIDATION.md`](docs/VALIDATION.md)。
 
