@@ -68,7 +68,9 @@ typedef enum anjson_type_code {
 } anjson_type_code;
 
 /* Read flags for anjson_parse_ex / anjson_parse_insitu / anjson_pool_parse.
- * Bit positions match yyjson 0.13.0 for the supported subset. */
+ * Bit positions match yyjson 0.13.0 for bits 0..14; bit 15 and above are
+ * rejected as invalid arguments.  ANJSON_READ_JSON5 is the composite of the
+ * JSON5-style extension bits. */
 typedef enum anjson_read_flag {
     ANJSON_READ_NOFLAG = 0,
     ANJSON_READ_INSITU = 1u << 0,
@@ -85,7 +87,10 @@ typedef enum anjson_read_flag {
     ANJSON_READ_ALLOW_EXT_WHITESPACE = 1u << 11,
     ANJSON_READ_ALLOW_SINGLE_QUOTED_STR = 1u << 12,
     ANJSON_READ_ALLOW_UNQUOTED_KEY = 1u << 13,
-    ANJSON_READ_ALLOW_UNESCAPED_CTRL = 1u << 14
+    ANJSON_READ_ALLOW_UNESCAPED_CTRL = 1u << 14,
+    ANJSON_READ_JSON5 = (1u << 2) | (1u << 3) | (1u << 4) |
+                        (1u << 9) | (1u << 10) | (1u << 11) |
+                        (1u << 12) | (1u << 13) | (1u << 14)
 } anjson_read_flag;
 
 /* Extended parse status used by the read-mode entry points. */

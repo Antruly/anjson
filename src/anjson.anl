@@ -5649,6 +5649,7 @@
     (private)
     (params (s string) (inaddr u64) (pos u64) (slen u64) (flags u32) (outaddr u64))
     (ret i64) (effects alloc) (safety unsafe)
+    (if (ge pos slen) (do (return (call err_u pos))) (do))
     (let qch (str.byte_at_unchecked s pos))
     (let fsq (ne (band flags (const u32 4096)) (const u32 0)))
     (if (not (or (eq qch (const u32 34))
