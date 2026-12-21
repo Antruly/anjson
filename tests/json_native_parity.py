@@ -206,7 +206,13 @@ def check_binary_parity(cases, paths, stem, asan=False):
             r = subprocess.run([str(exe)], cwd=str(ROOT), stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, env=env)
             err = r.stderr.decode('utf-8', 'replace')
-            if r.returncode != 0 or r.stdout != native or "LeakSanitizer" in err or "AddressSanitizer" in err:
+            asan_startup_failed = ("ReserveShadowMemoryRange failed" in err or
+                                   "AddressSanitizer failed to allocate" in err)
+            if asan_startup_failed:
+                print(f"note: ASan shadow reservation failed for {stem} "
+                      "(relax ulimit -v to run ASan); batch skipped")
+            elif (r.returncode != 0 or r.stdout != native or
+                  "LeakSanitizer" in err or "AddressSanitizer" in err):
                 print(err[:2000])
                 raise SystemExit(f"ASan parity failed ({stem})")
     return native
@@ -294,7 +300,13 @@ def check_reuse():
         r = subprocess.run([str(exe)], cwd=str(ROOT), stdout=subprocess.PIPE,
                            stderr=subprocess.PIPE, env=env)
         err = r.stderr.decode('utf-8', 'replace')
-        if r.returncode != 0 or r.stdout != expected or "LeakSanitizer" in err or "AddressSanitizer" in err:
+        asan_startup_failed = ("ReserveShadowMemoryRange failed" in err or
+                               "AddressSanitizer failed to allocate" in err)
+        if asan_startup_failed:
+            print("note: ASan shadow reservation failed for reuse "
+                  "(relax ulimit -v to run ASan); batch skipped")
+        elif (r.returncode != 0 or r.stdout != expected or
+              "LeakSanitizer" in err or "AddressSanitizer" in err):
             print(err[:2000])
             raise SystemExit("reuse ASan failed")
 

@@ -50,10 +50,18 @@ if ri.returncode != 0 or rb.returncode != 0:
 env = dict(os.environ)
 libasan = next((p for p in ["/usr/lib/x86_64-linux-gnu/libasan.so.8",
                             "/usr/lib/x86_64-linux-gnu/libasan.so.6"] if Path(p).exists()), None)
+rn = None
 if libasan:
     env["LD_PRELOAD"] = libasan
     env["ASAN_OPTIONS"] = "detect_leaks=1:halt_on_error=0"
-rn = subprocess.run([str(exe)], cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+    rn = subprocess.run([str(exe)], cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+    rerr = rn.stderr.decode("utf-8", "replace")
+    if "ReserveShadowMemoryRange failed" in rerr or "AddressSanitizer failed to allocate" in rerr:
+        print("note: ASan shadow reservation failed (relax ulimit -v); "
+              "running native check without ASan")
+        rn = None
+if rn is None:
+    rn = subprocess.run([str(exe)], cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=dict(os.environ))
 if rn.returncode != 0 or out != expected or rn.stdout != expected:
     print("interp:", out); print("native:", rn.stdout); print(rn.stderr.decode()); sys.exit(1)
 print("json query smoke ok")

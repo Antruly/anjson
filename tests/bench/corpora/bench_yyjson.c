@@ -434,6 +434,59 @@ int main(int argc, char **argv) {
     return 0;
   }
 
+  if (strcmp(mode, "writer") == 0) {
+    uint32_t wflags = argc > 9 ? (uint32_t)strtoul(argv[9], NULL, 0) : 0;
+    yyjson_read_err err;
+    err.code = 0; err.msg = ""; err.pos = 0;
+    yyjson_doc *doc0 = yyjson_read_opts(buf, len, 0, NULL, &err);
+    if (!doc0) {
+      fprintf(stderr, "writer setup parse failed\n");
+      free(buf);
+      return 4;
+    }
+    size_t exp_len = 0;
+    char *wo0 = yyjson_write(doc0, (yyjson_write_flag)wflags, &exp_len);
+    if (!wo0) {
+      fprintf(stderr, "writer setup write failed\n");
+      yyjson_doc_free(doc0); free(buf); return 4;
+    }
+    uint64_t exp_hash = fnv_bytes((const uint8_t *)wo0, exp_len);
+    free(wo0);
+    yyjson_doc_free(doc0);
+    for (uint64_t i = 0; i < warm; i++) {
+      yyjson_doc *d = yyjson_read_opts(buf, len, 0, NULL, &err);
+      size_t n2 = 0;
+      char *w = d ? yyjson_write(d, (yyjson_write_flag)wflags, &n2) : NULL;
+      free(w);
+      if (d) yyjson_doc_free(d);
+    }
+    for (uint64_t r = 0; r < rounds; r++) {
+      uint64_t parse_ns = 0, write_ns = 0, outfree_ns = 0, free_ns = 0, ok = 0;
+      for (uint64_t i = 0; i < iters; i++) {
+        err.code = 0; err.msg = ""; err.pos = 0;
+        uint64_t t0 = now_ns();
+        yyjson_doc *d = yyjson_read_opts(buf, len, 0, NULL, &err);
+        uint64_t t1 = now_ns();
+        size_t n2 = 0;
+        char *w = d ? yyjson_write(d, (yyjson_write_flag)wflags, &n2) : NULL;
+        uint64_t t2 = now_ns();
+        if (w) ok += (n2 == exp_len);
+        free(w);
+        uint64_t t3 = now_ns();
+        if (d) yyjson_doc_free(d);
+        uint64_t t4 = now_ns();
+        parse_ns += t1 - t0;
+        write_ns += t2 - t1;
+        outfree_ns += t3 - t2;
+        free_ns += t4 - t3;
+      }
+      print_round(parse_ns, free_ns, write_ns, outfree_ns, ok, 0, 0,
+                  exp_len, exp_hash);
+    }
+    free(buf);
+    return 0;
+  }
+
   if (strcmp(mode, "stringify") == 0) {
     yyjson_read_err err;
     err.code = 0; err.msg = ""; err.pos = 0;

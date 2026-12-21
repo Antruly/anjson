@@ -14,6 +14,19 @@
           builder_key_null builder_key_bool builder_key_i64
           builder_key_u64 builder_key_f64 builder_key_string_addr
           builder_key_begin_object builder_key_begin_array))
+  (import "./mutable.anl"
+    (only mut_doc_new mut_doc_free mut_doc_get_root mut_doc_set_root
+          mut_new_null mut_new_bool mut_new_u64 mut_new_i64 mut_new_f64
+          mut_new_strn mut_new_obj mut_new_arr
+          mut_obj_get mut_obj_add mut_obj_put mut_obj_remove
+          mut_obj_put_scalar mut_obj_add_scalar mut_obj_put_strn
+          mut_obj_add_strn mut_obj_put_container mut_obj_add_container
+          mut_arr_get mut_arr_append mut_arr_set mut_arr_remove mut_arr_insert
+          mut_arr_add_scalar mut_arr_add_strn mut_arr_add_container
+          mut_get_type mut_get_len mut_get_string mut_get_number
+          mut_get_i64 mut_get_u64 mut_get_f64 mut_get_bool mut_deep_copy
+          mut_from_dom))
+  (import "./writer.anl" (only w_dom_write_handle w_mut_write_handle))
 
   ; Error codes (kept in sync with include/anjson.h):
   ;   0 OK, -1 INVALID_ARGUMENT, -2 NO_MEMORY, -3 MISSING,
@@ -563,6 +576,424 @@
       (do))
     (ptr.store out_len n)
     (return (const i64 0)))
+
+  (fn anjson_doc_write
+    (doc "serialize a parsed document to caller buffer with yyjson-compatible writer semantics")
+    (params (id i64) (flags u32) (out (rawptr-mut u8)) (cap u64)
+            (out_len (rawptr-mut u64)))
+    (ret i64) (effects alloc) (safety unsafe) (export c)
+    (if (ptr.is_null out_len)
+      (do (return (const i64 -1))) (do))
+    (ptr.store out_len (const u64 0))
+    (if (and (ptr.is_null out) (gt cap (const u64 0)))
+      (do (return (const i64 -1))) (do))
+    (if (le id (const i64 0))
+      (do (return (const i64 -1))) (do))
+    (let dom (call carrier_dom id))
+    (if (le dom (const i64 0))
+      (do (return (const i64 -1))) (do))
+    (let out_addr (unsafe (ptr.to_u64 out)))
+    (let len_addr (unsafe (ptr.to_u64 out_len)))
+    (return (call w_dom_write_handle dom flags out_addr cap len_addr)))
+
+
+  ; ---- mutable DOM exports ----
+
+  (fn anjson_mut_new
+    (doc "create an empty mutable JSON document; returns 0 on failure")
+    (params) (ret i64) (effects alloc) (export c)
+    (return (call mut_doc_new)))
+
+  (fn anjson_mut_free
+    (doc "release a mutable document and all of its nodes/strings")
+    (params (d i64)) (ret unit) (effects alloc) (export c)
+    (call mut_doc_free d)
+    (return (const unit)))
+
+  (fn anjson_mut_parse
+    (doc "parse JSON bytes into a mutable document handle; returns 0 on failure")
+    (params (data (rawptr u8)) (len u64) (error_offset (rawptr-mut u64)))
+    (ret i64) (effects alloc) (safety unsafe) (export c)
+    (if (not (ptr.is_null error_offset))
+      (do (ptr.store error_offset (const u64 0)))
+      (do))
+    (if (and (ptr.is_null data) (gt len (const u64 0)))
+      (do (return (const i64 0))) (do))
+    (if (gt len (const u64 281474976710656))
+      (do (return (const i64 0))) (do))
+    (let hb (bytes.new_from_raw data len))
+    (if (eq hb (const i64 0))
+      (do (return (const i64 0))) (do))
+    (let s (bytes.as_string hb (const u64 0) len))
+    (let res (call parse_result s))
+    (let ret (const i64 0))
+    (match res
+      (ok dh) (do
+        (let md (call mut_from_dom dh))
+        (call free_handle dh)
+        (bytes.free hb)
+        (set ret md)
+        (const unit))
+      (err off) (do
+        (bytes.free hb)
+        (if (not (ptr.is_null error_offset))
+          (do (ptr.store error_offset (cast wrap u64 off)))
+          (do))
+        (set ret (const i64 0))
+        (const unit)))
+    (return ret))
+
+  (fn anjson_mut_write
+    (doc "serialize a mutable document to caller buffer (yyjson-compatible writer)")
+    (params (d i64) (flags u32) (out (rawptr-mut u8)) (cap u64)
+            (out_len (rawptr-mut u64)))
+    (ret i64) (effects alloc) (safety unsafe) (export c)
+    (if (ptr.is_null out_len)
+      (do (return (const i64 -1))) (do))
+    (ptr.store out_len (const u64 0))
+    (if (and (ptr.is_null out) (gt cap (const u64 0)))
+      (do (return (const i64 -1))) (do))
+    (let out_addr (unsafe (ptr.to_u64 out)))
+    (let len_addr (unsafe (ptr.to_u64 out_len)))
+    (return (call w_mut_write_handle d flags out_addr cap len_addr)))
+
+  (fn anjson_mut_get_root
+    (doc "return the root value handle of a mutable document, or 0")
+    (params (d i64)) (ret i64) (effects alloc) (export c)
+    (return (call mut_doc_get_root d)))
+
+  (fn anjson_mut_set_root
+    (doc "set the root value handle of a mutable document")
+    (params (d i64) (val i64)) (ret i64) (effects alloc) (export c)
+    (return (call mut_doc_set_root d val)))
+
+  (fn anjson_mut_new_null
+    (doc "create a mutable null value")
+    (params (d i64)) (ret i64) (effects alloc) (export c)
+    (return (call mut_new_null d)))
+
+  (fn anjson_mut_new_bool
+    (doc "create a mutable boolean value")
+    (params (d i64) (v bool)) (ret i64) (effects alloc) (export c)
+    (return (call mut_new_bool d v)))
+
+  (fn anjson_mut_new_i64
+    (doc "create a mutable signed integer value")
+    (params (d i64) (v i64)) (ret i64) (effects alloc) (export c)
+    (return (call mut_new_i64 d v)))
+
+  (fn anjson_mut_new_u64
+    (doc "create a mutable unsigned integer value")
+    (params (d i64) (v u64)) (ret i64) (effects alloc) (export c)
+    (return (call mut_new_u64 d v)))
+
+  (fn anjson_mut_new_f64
+    (doc "create a mutable double value")
+    (params (d i64) (v f64)) (ret i64) (effects alloc) (export c)
+    (return (call mut_new_f64 d v)))
+
+  (fn anjson_mut_new_strn
+    (doc "create a mutable string value by copying len bytes")
+    (params (d i64) (str (rawptr u8)) (len u64))
+    (ret i64) (effects alloc) (safety unsafe) (export c)
+    (let a (unsafe (ptr.to_u64 str)))
+    (return (call mut_new_strn d a len)))
+
+  (fn anjson_mut_new_obj
+    (doc "create a mutable empty object value")
+    (params (d i64)) (ret i64) (effects alloc) (export c)
+    (return (call mut_new_obj d)))
+
+  (fn anjson_mut_new_arr
+    (doc "create a mutable empty array value")
+    (params (d i64)) (ret i64) (effects alloc) (export c)
+    (return (call mut_new_arr d)))
+
+  (fn anjson_mut_obj_get
+    (doc "get the first value for a key on an object value, or 0")
+    (params (obj i64) (key (rawptr u8)) (key_len u64))
+    (ret i64) (effects alloc) (safety unsafe) (export c)
+    (let ka (unsafe (ptr.to_u64 key)))
+    (return (call mut_obj_get obj ka key_len)))
+
+  (fn anjson_mut_obj_get_ptr
+    (doc "alias of anjson_mut_obj_get returning a borrowed value handle")
+    (params (obj i64) (key (rawptr u8)) (key_len u64))
+    (ret i64) (effects alloc) (safety unsafe) (export c)
+    (let ka (unsafe (ptr.to_u64 key)))
+    (return (call mut_obj_get obj ka key_len)))
+
+  (fn anjson_mut_obj_add
+    (doc "append a key/value pair (duplicates allowed)")
+    (params (obj i64) (key (rawptr u8)) (key_len u64) (val i64))
+    (ret i64) (effects alloc) (safety unsafe) (export c)
+    (let ka (unsafe (ptr.to_u64 key)))
+    (return (call mut_obj_add obj ka key_len val)))
+
+  (fn anjson_mut_obj_put
+    (doc "replace all values for a key at the end of an object; val 0 removes")
+    (params (obj i64) (key (rawptr u8)) (key_len u64) (val i64))
+    (ret i64) (effects alloc) (safety unsafe) (export c)
+    (let ka (unsafe (ptr.to_u64 key)))
+    (return (call mut_obj_put obj ka key_len val)))
+
+  (fn anjson_mut_obj_remove
+    (doc "remove all values for a key; returns the first removed value or 0")
+    (params (obj i64) (key (rawptr u8)) (key_len u64))
+    (ret i64) (effects alloc) (safety unsafe) (export c)
+    (let ka (unsafe (ptr.to_u64 key)))
+    (return (call mut_obj_remove obj ka key_len)))
+
+  (fn anjson_mut_put_null
+    (doc "replace a key with a null value")
+    (params (d i64) (obj i64) (key (rawptr u8)) (key_len u64))
+    (ret i64) (effects alloc) (safety unsafe) (export c)
+    (let ka (unsafe (ptr.to_u64 key)))
+    (return (call mut_obj_put_scalar d obj ka key_len (const u32 1) (const u64 0))))
+
+  (fn anjson_mut_put_bool
+    (doc "replace a key with a boolean value")
+    (params (d i64) (obj i64) (key (rawptr u8)) (key_len u64) (v bool))
+    (ret i64) (effects alloc) (safety unsafe) (export c)
+    (let ka (unsafe (ptr.to_u64 key)))
+    (let pay (if v (const u64 1) (const u64 0)))
+    (return (call mut_obj_put_scalar d obj ka key_len (const u32 2) pay)))
+
+  (fn anjson_mut_put_i64
+    (doc "replace a key with a signed 64-bit integer")
+    (params (d i64) (obj i64) (key (rawptr u8)) (key_len u64) (v i64))
+    (ret i64) (effects alloc) (safety unsafe) (export c)
+    (let ka (unsafe (ptr.to_u64 key)))
+    (return (call mut_obj_put_scalar d obj ka key_len (const u32 4) (cast wrap u64 v))))
+
+  (fn anjson_mut_put_u64
+    (doc "replace a key with an unsigned 64-bit integer")
+    (params (d i64) (obj i64) (key (rawptr u8)) (key_len u64) (v u64))
+    (ret i64) (effects alloc) (safety unsafe) (export c)
+    (let ka (unsafe (ptr.to_u64 key)))
+    (return (call mut_obj_put_scalar d obj ka key_len (const u32 3) v)))
+
+  (fn anjson_mut_put_f64
+    (doc "replace a key with a double value")
+    (params (d i64) (obj i64) (key (rawptr u8)) (key_len u64) (v f64))
+    (ret i64) (effects alloc) (safety unsafe) (export c)
+    (let ka (unsafe (ptr.to_u64 key)))
+    (let n (call mut_new_f64 d v))
+    (if (le n (const i64 0)) (do (return (const i64 -1))) (do))
+    (return (call mut_obj_put obj ka key_len n)))
+
+  (fn anjson_mut_put_string
+    (doc "replace a key with a copied string value")
+    (params (d i64) (obj i64) (key (rawptr u8)) (key_len u64)
+            (str (rawptr u8)) (len u64))
+    (ret i64) (effects alloc) (safety unsafe) (export c)
+    (let ka (unsafe (ptr.to_u64 key)))
+    (let sa (unsafe (ptr.to_u64 str)))
+    (return (call mut_obj_put_strn d obj ka key_len sa len)))
+
+  (fn anjson_mut_put_obj
+    (doc "replace a key with a new empty object; returns its handle or 0")
+    (params (d i64) (obj i64) (key (rawptr u8)) (key_len u64))
+    (ret i64) (effects alloc) (safety unsafe) (export c)
+    (let ka (unsafe (ptr.to_u64 key)))
+    (return (call mut_obj_put_container d obj ka key_len (const u32 8))))
+
+  (fn anjson_mut_put_arr
+    (doc "replace a key with a new empty array; returns its handle or 0")
+    (params (d i64) (obj i64) (key (rawptr u8)) (key_len u64))
+    (ret i64) (effects alloc) (safety unsafe) (export c)
+    (let ka (unsafe (ptr.to_u64 key)))
+    (return (call mut_obj_put_container d obj ka key_len (const u32 7))))
+
+  (fn anjson_mut_obj_add_null
+    (doc "append a null value under key")
+    (params (d i64) (obj i64) (key (rawptr u8)) (key_len u64))
+    (ret i64) (effects alloc) (safety unsafe) (export c)
+    (let ka (unsafe (ptr.to_u64 key)))
+    (return (call mut_obj_add_scalar d obj ka key_len (const u32 1) (const u64 0))))
+
+  (fn anjson_mut_obj_add_bool
+    (doc "append a boolean value under key")
+    (params (d i64) (obj i64) (key (rawptr u8)) (key_len u64) (v bool))
+    (ret i64) (effects alloc) (safety unsafe) (export c)
+    (let ka (unsafe (ptr.to_u64 key)))
+    (let pay (if v (const u64 1) (const u64 0)))
+    (return (call mut_obj_add_scalar d obj ka key_len (const u32 2) pay)))
+
+  (fn anjson_mut_obj_add_i64
+    (doc "append a signed 64-bit integer under key")
+    (params (d i64) (obj i64) (key (rawptr u8)) (key_len u64) (v i64))
+    (ret i64) (effects alloc) (safety unsafe) (export c)
+    (let ka (unsafe (ptr.to_u64 key)))
+    (return (call mut_obj_add_scalar d obj ka key_len (const u32 4) (cast wrap u64 v))))
+
+  (fn anjson_mut_obj_add_u64
+    (doc "append an unsigned 64-bit integer under key")
+    (params (d i64) (obj i64) (key (rawptr u8)) (key_len u64) (v u64))
+    (ret i64) (effects alloc) (safety unsafe) (export c)
+    (let ka (unsafe (ptr.to_u64 key)))
+    (return (call mut_obj_add_scalar d obj ka key_len (const u32 3) v)))
+
+  (fn anjson_mut_obj_add_f64
+    (doc "append a double value under key")
+    (params (d i64) (obj i64) (key (rawptr u8)) (key_len u64) (v f64))
+    (ret i64) (effects alloc) (safety unsafe) (export c)
+    (let ka (unsafe (ptr.to_u64 key)))
+    (let n (call mut_new_f64 d v))
+    (if (le n (const i64 0)) (do (return (const i64 -1))) (do))
+    (return (call mut_obj_add obj ka key_len n)))
+
+  (fn anjson_mut_obj_add_string
+    (doc "append a copied string value under key")
+    (params (d i64) (obj i64) (key (rawptr u8)) (key_len u64)
+            (str (rawptr u8)) (len u64))
+    (ret i64) (effects alloc) (safety unsafe) (export c)
+    (let ka (unsafe (ptr.to_u64 key)))
+    (let sa (unsafe (ptr.to_u64 str)))
+    (return (call mut_obj_add_strn d obj ka key_len sa len)))
+
+  (fn anjson_mut_obj_add_obj
+    (doc "append a new empty object under key; returns its handle or 0")
+    (params (d i64) (obj i64) (key (rawptr u8)) (key_len u64))
+    (ret i64) (effects alloc) (safety unsafe) (export c)
+    (let ka (unsafe (ptr.to_u64 key)))
+    (return (call mut_obj_add_container d obj ka key_len (const u32 8))))
+
+  (fn anjson_mut_obj_add_arr
+    (doc "append a new empty array under key; returns its handle or 0")
+    (params (d i64) (obj i64) (key (rawptr u8)) (key_len u64))
+    (ret i64) (effects alloc) (safety unsafe) (export c)
+    (let ka (unsafe (ptr.to_u64 key)))
+    (return (call mut_obj_add_container d obj ka key_len (const u32 7))))
+
+  (fn anjson_mut_arr_get
+    (doc "get an array element by index, or 0")
+    (params (arr i64) (idx i64)) (ret i64) (effects alloc) (export c)
+    (return (call mut_arr_get arr idx)))
+
+  (fn anjson_mut_arr_append
+    (doc "append a value handle to an array")
+    (params (arr i64) (val i64)) (ret i64) (effects alloc) (export c)
+    (return (call mut_arr_append arr val)))
+
+  (fn anjson_mut_arr_set
+    (doc "replace an array element; returns previous value or 0")
+    (params (arr i64) (idx i64) (val i64)) (ret i64) (effects alloc) (export c)
+    (return (call mut_arr_set arr idx val)))
+
+  (fn anjson_mut_arr_remove
+    (doc "remove an array element; returns removed value or 0")
+    (params (arr i64) (idx i64)) (ret i64) (effects alloc) (export c)
+    (return (call mut_arr_remove arr idx)))
+
+  (fn anjson_mut_arr_insert
+    (doc "insert a value handle at an array index")
+    (params (arr i64) (idx i64) (val i64)) (ret i64) (effects alloc) (export c)
+    (return (call mut_arr_insert arr idx val)))
+
+  (fn anjson_mut_arr_add_null
+    (doc "append a newly allocated null to an array")
+    (params (d i64) (arr i64)) (ret i64) (effects alloc) (export c)
+    (return (call mut_arr_add_scalar d arr (const u32 1) (const u64 0))))
+
+  (fn anjson_mut_arr_add_bool
+    (doc "append a newly allocated boolean to an array")
+    (params (d i64) (arr i64) (v bool)) (ret i64) (effects alloc) (export c)
+    (let pay (if v (const u64 1) (const u64 0)))
+    (return (call mut_arr_add_scalar d arr (const u32 2) pay)))
+
+  (fn anjson_mut_arr_add_i64
+    (doc "append a newly allocated signed integer to an array")
+    (params (d i64) (arr i64) (v i64)) (ret i64) (effects alloc) (export c)
+    (return (call mut_arr_add_scalar d arr (const u32 4) (cast wrap u64 v))))
+
+  (fn anjson_mut_arr_add_u64
+    (doc "append a newly allocated unsigned integer to an array")
+    (params (d i64) (arr i64) (v u64)) (ret i64) (effects alloc) (export c)
+    (return (call mut_arr_add_scalar d arr (const u32 3) v)))
+
+  (fn anjson_mut_arr_add_f64
+    (doc "append a newly allocated double to an array")
+    (params (d i64) (arr i64) (v f64)) (ret i64) (effects alloc) (export c)
+    (let n (call mut_new_f64 d v))
+    (if (le n (const i64 0)) (do (return (const i64 -1))) (do))
+    (return (call mut_arr_append arr n)))
+
+  (fn anjson_mut_arr_add_string
+    (doc "append a newly allocated copied string to an array")
+    (params (d i64) (arr i64) (str (rawptr u8)) (len u64))
+    (ret i64) (effects alloc) (safety unsafe) (export c)
+    (let sa (unsafe (ptr.to_u64 str)))
+    (return (call mut_arr_add_strn d arr sa len)))
+
+  (fn anjson_mut_arr_add_obj
+    (doc "append a new empty object to an array; returns its handle or 0")
+    (params (d i64) (arr i64)) (ret i64) (effects alloc) (export c)
+    (return (call mut_arr_add_container d arr (const u32 8))))
+
+  (fn anjson_mut_arr_add_arr
+    (doc "append a new empty array to an array; returns its handle or 0")
+    (params (d i64) (arr i64)) (ret i64) (effects alloc) (export c)
+    (return (call mut_arr_add_container d arr (const u32 7))))
+
+  (fn anjson_mut_get_type
+    (doc "return the type code for a mutable value handle")
+    (params (val i64)) (ret u32) (effects alloc) (export c)
+    (return (call mut_get_type val)))
+
+  (fn anjson_mut_get_len
+    (doc "return string byte length or container size, else 0; -1 invalid")
+    (params (val i64)) (ret i64) (effects alloc) (export c)
+    (return (call mut_get_len val)))
+
+  (fn anjson_mut_get_string
+    (doc "copy a mutable string value into caller buffer (two-phase)")
+    (params (val i64) (out (rawptr-mut u8)) (cap u64) (out_len (rawptr-mut u64)))
+    (ret i64) (effects alloc) (safety unsafe) (export c)
+    (if (ptr.is_null out_len) (do (return (const i64 -1))) (do))
+    (ptr.store out_len (const u64 0))
+    (if (and (ptr.is_null out) (gt cap (const u64 0)))
+      (do (return (const i64 -1))) (do))
+    (let oa (unsafe (ptr.to_u64 out)))
+    (let la (unsafe (ptr.to_u64 out_len)))
+    (return (call mut_get_string val oa cap la)))
+
+  (fn anjson_mut_get_number
+    (doc "write a numeric value as double to *out; 0 ok, -1 arg, -3 type")
+    (params (val i64) (out (rawptr-mut u8)))
+    (ret i64) (effects alloc) (safety unsafe) (export c)
+    (let oa (unsafe (ptr.to_u64 out)))
+    (return (call mut_get_number val oa)))
+
+  (fn anjson_mut_get_i64
+    (doc "read a signed 64-bit integer value with fallback")
+    (params (val i64) (fallback i64)) (ret i64) (effects alloc) (export c)
+    (return (call mut_get_i64 val fallback)))
+
+  (fn anjson_mut_get_u64
+    (doc "read an unsigned 64-bit integer value with fallback")
+    (params (val i64) (fallback u64)) (ret u64) (effects alloc) (export c)
+    (return (call mut_get_u64 val fallback)))
+
+  (fn anjson_mut_get_f64
+    (doc "read a double value with fallback")
+    (params (val i64) (fallback f64)) (ret f64) (effects alloc) (export c)
+    (return (call mut_get_f64 val fallback)))
+
+  (fn anjson_mut_get_bool
+    (doc "read a boolean value with fallback")
+    (params (val i64) (fallback bool)) (ret bool) (effects alloc) (export c)
+    (return (call mut_get_bool val fallback)))
+
+  (fn anjson_mut_deep_copy
+    (doc "deep-copy a value subtree into dst_doc; returns new node or 0")
+    (params (dst_doc i64) (val i64)) (ret i64) (effects alloc) (export c)
+    (return (call mut_deep_copy dst_doc val)))
+
+  (fn anjson_mut_mem_copy
+    (doc "alias of anjson_mut_deep_copy")
+    (params (dst_doc i64) (val i64)) (ret i64) (effects alloc) (export c)
+    (return (call mut_deep_copy dst_doc val)))
 
   ; ---- JSON builder/writer exports ----
 

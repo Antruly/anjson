@@ -607,6 +607,69 @@ and nlohmann/json rows appear only when `JSON_LIBS_DIR` contains
 The measurement host has background load; treat absolute times as
 order-of-magnitude and relative comparisons measured in one pass.
 
+## Parsed-DOM writer and mutable DOM benchmark (evidence corpora)
+
+Command (same 3-pass x 15-round protocol, manifest corpora and per-corpus
+iteration counts as `docs/EVIDENCE.md`; raw results in `results/`):
+
+```sh
+ulimit -v 2000000
+python3 tests/bench/bench_evidence.py --writer-mutable --passes 3 --rounds 15 \
+  --json-out results/evidence_writer_mutable.json \
+  --csv-out results/evidence_writer_mutable_samples.csv
+```
+
+Workloads: `doc_write_compact`/`doc_write_pretty` (parse + `anjson_doc_write`
+vs parse + `yyjson_write`, flags 0 and pretty-two-spaces); `mut_parse_modify`
+(parse into mutable DOM + identical modify probe + compact write + free);
+`mut_build` (synthetic 50-key mixed-type object built/modified/written).
+Outputs are verified by length and FNV-1a-64 every round and compared across
+libraries; all corpora and workloads matched byte-for-byte (0 anomalies).
+Host load at start/end `[8.0, 8.14, 8.2]` / `[7.73, 8.22, 8.26]`; pinned CPU 0;
+git `a0b6306671f3b2dc80fb228a91b9b636772e565a`; library/yyjson SHA-256 in
+`docs/EVIDENCE.md` section 10.
+
+| corpus | class | iters | compact an/yy write µs | compact w / p+w ratio | pretty an/yy write µs | pretty w / p+w ratio | mut build / write / total ratio | output equal |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | :---: |
+| `twitter` | standard | 15 | 342.1 / 404.5 | 0.846x / 0.779x | 450.5 / 577.8 | 0.780x / 0.769x | 0.902x / 3.771x / 1.348x | yes |
+| `citm` | standard | 8 | 629.6 / 503.0 | 1.252x / 0.776x | 971.7 / 1117.3 | 0.870x / 0.722x | 0.800x / 2.767x / 1.088x | yes |
+| `canada` | standard | 5 | 18489.9 / 6764.8 | 2.733x / 1.781x | 20518.7 / 12720.6 | 1.613x / 1.120x | 2.885x / 1.451x / 2.313x | yes |
+| `github_openapi` | representative | 1 | 18741.9 / 18046.3 | 1.039x / 1.151x | 28392.6 / 31361.9 | 0.905x / 1.062x | 0.923x / 2.770x / 1.496x | yes |
+| `npm_react` | representative | 2 | 13394.5 / 6025.1 | 2.223x / 2.628x | 16737.6 / 18177.6 | 0.921x / 0.794x | 0.825x / 3.881x / 1.459x | yes |
+| `npm_typescript` | representative | 1 | 30963.4 / 13438.3 | 2.304x / 1.313x | 20990.2 / 13306.5 | 1.577x / 1.632x | 0.848x / 1.813x / 2.539x | yes |
+| `npm_webpack` | representative | 2 | 5016.0 / 4747.9 | 1.056x / 0.811x | 6080.6 / 3699.9 | 1.643x / 1.493x | 0.857x / 3.454x / 1.550x | yes |
+| `npm_cli_package_lock` | representative | 10 | 590.6 / 897.0 | 0.658x / 0.619x | 781.8 / 1106.3 | 0.707x / 0.646x | 1.424x / 3.919x / 1.784x | yes |
+| `geojson_geo_countries` | representative | 1 | 28576.6 / 29506.2 | 0.968x / 0.905x | 44602.0 / 59698.2 | 0.747x / 0.785x | 3.102x / 1.783x / 3.773x | yes |
+| `natural_earth_places` | representative | 3 | 4630.7 / 4445.3 | 1.042x / 1.028x | 5857.7 / 6721.2 | 0.872x / 0.776x | 1.052x / 2.607x / 1.426x | yes |
+| `vega_flights` | representative | 10 | 1145.9 / 863.2 | 1.327x / 0.946x | 1520.2 / 915.4 | 1.661x / 1.578x | 1.788x / 3.371x / 2.011x | yes |
+| `gemoji_emoji` | representative | 10 | 320.1 / 363.0 | 0.882x / 0.839x | 466.6 / 538.8 | 0.866x / 0.836x | 1.712x / 2.374x / 1.842x | yes |
+| `34k` | stress | 200 | 57.8 / 38.9 | 1.484x / 1.159x | 82.2 / 70.2 | 1.170x / 1.034x | 1.225x / 3.288x / 1.588x | yes |
+| `5m` | stress | 5 | 1177.0 / 760.7 | 1.547x / 0.753x | 1088.7 / 687.9 | 1.583x / 0.701x | 0.829x / 3.991x / 1.439x | yes |
+
+Ratios are anjson native (`--cpu native`) median divided by yyjson native
+median (lower is faster); `w` = write-only, `p+w` = parse+write, `mut` =
+build+modify / write / total (build+write+free).  `34k` and `5m` are generated
+stress fixtures, not representative corpora.
+
+**Honest status:** byte parity is complete, but the `<=0.769x` performance
+target is not met across the board.  For the parsed-DOM writer, compact
+parse+write is within target on `npm_cli_package_lock` (0.619x), near target
+on `twitter`/`citm` (0.779x/0.776x), and above target on `canada` (1.781x),
+`npm_react` (2.628x), `npm_typescript` (1.313x) and others; pretty is closer
+(`citm` 0.722x, `npm_cli` 0.646x, `geojson` write 0.747x) but `canada` and
+some npm corpora remain above 0.769x.  The main root causes are that the
+read-only DOM stores reals as source offsets (requiring binary64 conversion in
+the writer; a canonical fast path handles <=15-digit fixed-point tokens but
+not canada's 17-digit coordinates) and AnLang per-node/string writer overhead
+versus yyjson's C inline writer.  For the mutable DOM, parse/build is close to
+yyjson on string-heavy corpora (0.80x–0.92x) but 2.9x/3.1x slower on
+real-heavy `canada`/`geojson`, and mutable write is 1.45x–3.99x slower
+everywhere (128-byte pointer-chased mutable nodes, string validation/escaping
+and sink setup versus yyjson's inline C writer); the synthetic mutable build
+is 2349.1/2408.7/4877.5 ns (build/write/total) versus yyjson's
+1677.2/841.7/2645.9 ns.  See `docs/EVIDENCE.md` section 10 for full tables,
+method and limitations; no rounds or corpora were discarded to select ratios.
+
 ## Semantic parity gate
 
 `tests/json_native_parity.py` builds the generated corpus into a native binary

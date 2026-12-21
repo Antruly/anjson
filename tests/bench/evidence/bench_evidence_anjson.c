@@ -150,6 +150,183 @@ static int run_mem(const char *corpus, const char *file) {
   return doc > 0 ? 0 : 1;
 }
 
+
+/* ---- mutable DOM probe workloads ---- */
+
+static int mut_probe_doc(int64_t doc) {
+  if (doc <= 0) return -1;
+  int64_t root = anjson_mut_get_root(doc);
+  if (root <= 0) return -1;
+  uint32_t t = anjson_mut_get_type(root);
+  static const uint8_t kprobe[] = "anjson_probe";
+  static const uint8_t kn[] = "n";
+  static const uint8_t ks[] = "s";
+  static const uint8_t ka[] = "a";
+  static const uint8_t vs[] = "probe";
+  if (t == 7) {
+    int64_t o = anjson_mut_obj_add_obj(doc, root, kprobe, sizeof(kprobe) - 1);
+    if (o <= 0) return -2;
+    if (anjson_mut_obj_add_i64(doc, o, kn, 1, 12345) != 0) return -2;
+    if (anjson_mut_obj_add_string(doc, o, ks, 1, vs, 5) != 0) return -2;
+    int64_t a = anjson_mut_obj_add_arr(doc, o, ka, 1);
+    if (a <= 0) return -2;
+    if (anjson_mut_arr_add_i64(doc, a, 1) != 0) return -2;
+    if (anjson_mut_arr_add_i64(doc, a, 2) != 0) return -2;
+    if (anjson_mut_arr_add_i64(doc, a, 3) != 0) return -2;
+    int64_t old = anjson_mut_arr_set(a, 1, anjson_mut_new_i64(doc, 99));
+    (void)old;
+    if (anjson_mut_arr_insert(a, 0, anjson_mut_new_i64(doc, 7)) != 0) return -2;
+    int64_t rem = anjson_mut_arr_remove(a, 2);
+    (void)rem;
+  } else if (t == 6) {
+    if (anjson_mut_arr_add_i64(doc, root, 12345) != 0) return -2;
+    if (anjson_mut_arr_add_string(doc, root, vs, 5) != 0) return -2;
+  }
+  return 0;
+}
+
+static char mut_build_keys[50][8];
+static char mut_build_vals[50][64];
+static char mut_build_lines[50][64];
+
+static void mut_build_init_tables(void) {
+  for (int i = 0; i < 50; i++) {
+    snprintf(mut_build_keys[i], sizeof mut_build_keys[i], "k%02d", i);
+    snprintf(mut_build_vals[i], sizeof mut_build_vals[i], "value_%d", i);
+    snprintf(mut_build_lines[i], sizeof mut_build_lines[i], "line\nbreak_%d", i);
+  }
+}
+
+static int64_t mut_build_doc(void) {
+  int64_t doc = anjson_mut_new();
+  if (doc <= 0) return 0;
+  int64_t root = anjson_mut_new_obj(doc);
+  if (root <= 0 || anjson_mut_set_root(doc, root) != 0) {
+    anjson_mut_free(doc);
+    return 0;
+  }
+  for (int i = 0; i < 50; i++) {
+    const char *key = mut_build_keys[i];
+    int kl = (int)strlen(key);
+    const uint8_t *kp = (const uint8_t *)key;
+    int rc = 0;
+    switch (i % 10) {
+      case 0: rc = (int)anjson_mut_obj_add_i64(doc, root, kp, (size_t)kl,
+                                           (int64_t)i * 100 - 500); break;
+      case 1: {
+        const char *val = mut_build_vals[i];
+        int vl = (int)strlen(val);
+        rc = (int)anjson_mut_obj_add_string(doc, root, kp, (size_t)kl,
+                                        (const uint8_t *)val, (size_t)vl);
+        break;
+      }
+      case 2: rc = (int)anjson_mut_obj_add_bool(doc, root, kp, (size_t)kl,
+                                            (i & 1) != 0); break;
+      case 3: rc = (int)anjson_mut_obj_add_u64(doc, root, kp, (size_t)kl,
+                                           10000000000000000000ull + (uint64_t)i); break;
+      case 4: rc = (int)anjson_mut_obj_add_f64(doc, root, kp, (size_t)kl,
+                                           (double)i + 0.5); break;
+      case 5: {
+        int64_t a = anjson_mut_obj_add_arr(doc, root, kp, (size_t)kl);
+        if (a > 0 && anjson_mut_arr_add_i64(doc, a, i) == 0 &&
+            anjson_mut_arr_add_i64(doc, a, i + 1) == 0 &&
+            anjson_mut_arr_add_i64(doc, a, i + 2) == 0) rc = 0; else rc = -1;
+        break;
+      }
+      case 6: {
+        int64_t o = anjson_mut_obj_add_obj(doc, root, kp, (size_t)kl);
+        static const uint8_t kx[] = "x", ky[] = "y", sy[] = "s";
+        if (o > 0 && anjson_mut_obj_add_i64(doc, o, kx, 1, i) == 0 &&
+            anjson_mut_obj_add_string(doc, o, ky, 1, sy, 1) == 0) rc = 0; else rc = -1;
+        break;
+      }
+      case 7: rc = (int)anjson_mut_obj_add_null(doc, root, kp, (size_t)kl); break;
+      case 8: {
+        const char *val = mut_build_lines[i];
+        int vl = (int)strlen(val);
+        rc = (int)anjson_mut_obj_add_string(doc, root, kp, (size_t)kl,
+                                        (const uint8_t *)val, (size_t)vl);
+        break;
+      }
+      default: rc = (int)anjson_mut_obj_add_i64(doc, root, kp, (size_t)kl,
+                                            -(int64_t)i); break;
+    }
+    if (rc != 0) { anjson_mut_free(doc); return 0; }
+  }
+  static const uint8_t k05[] = "k05", k15[] = "k15", k26[] = "k26";
+  static const uint8_t kx2[] = "z", ktail[] = "tail", vtail[] = "done";
+  int64_t rm = anjson_mut_obj_remove(root, k05, 3);
+  (void)rm;
+  int64_t arr5 = anjson_mut_obj_add_arr(doc, root, k05, 3);
+  if (arr5 <= 0 ||
+      anjson_mut_arr_add_i64(doc, arr5, 111) != 0 ||
+      anjson_mut_arr_add_i64(doc, arr5, 222) != 0) {
+    anjson_mut_free(doc); return 0;
+  }
+  int64_t arr15 = anjson_mut_obj_get(root, k15, 3);
+  if (arr15 <= 0) { anjson_mut_free(doc); return 0; }
+  int64_t old = anjson_mut_arr_set(arr15, 1, anjson_mut_new_i64(doc, 777));
+  (void)old;
+  if (anjson_mut_arr_append(arr15, anjson_mut_new_i64(doc, 888)) != 0 ||
+      anjson_mut_arr_insert(arr15, 0, anjson_mut_new_i64(doc, 111)) != 0) {
+    anjson_mut_free(doc); return 0;
+  }
+  int64_t obj26 = anjson_mut_obj_get(root, k26, 3);
+  if (obj26 <= 0 || anjson_mut_obj_add_i64(doc, obj26, kx2, 1, 99) != 0 ||
+      anjson_mut_obj_add_string(doc, root, ktail, 4, vtail, 4) != 0) {
+    anjson_mut_free(doc); return 0;
+  }
+  return doc;
+}
+
+static int run_mut_build(uint64_t iters, uint64_t warm, uint64_t rounds) {
+  mut_build_init_tables();
+  int64_t d0 = mut_build_doc();
+  if (d0 <= 0) return 4;
+  size_t exp_len = 0;
+  int64_t qrc = anjson_mut_write(d0, 0, NULL, 0, &exp_len);
+  if (qrc != ANJSON_ERR_BUFFER_TOO_SMALL || exp_len == 0) {
+    anjson_mut_free(d0); return 4;
+  }
+  size_t cap = exp_len + 65536;
+  uint8_t *out = (uint8_t *)malloc(cap);
+  if (!out) { anjson_mut_free(d0); return 5; }
+  size_t n0 = 0;
+  if (anjson_mut_write(d0, 0, out, cap, &n0) != 0 || n0 != exp_len) {
+    free(out); anjson_mut_free(d0); return 4;
+  }
+  uint64_t exp_hash = evidence_fnv_bytes(out, exp_len);
+  anjson_mut_free(d0);
+  for (uint64_t i = 0; i < warm; i++) {
+    int64_t d = mut_build_doc();
+    size_t n = 0;
+    if (d > 0) (void)anjson_mut_write(d, 0, out, cap, &n);
+    if (d > 0) anjson_mut_free(d);
+  }
+  for (uint64_t r = 0; r < rounds; r++) {
+    uint64_t build_ns = 0, write_ns = 0, free_ns = 0, ok = 0;
+    for (uint64_t i = 0; i < iters; i++) {
+      uint64_t t0 = now_ns();
+      int64_t d = mut_build_doc();
+      uint64_t t1 = now_ns();
+      size_t n = 0;
+      int64_t rc = d > 0 ? anjson_mut_write(d, 0, out, cap, &n) : -1;
+      uint64_t t2 = now_ns();
+      if (d > 0) anjson_mut_free(d);
+      uint64_t t3 = now_ns();
+      build_ns += t1 - t0; write_ns += t2 - t1; free_ns += t3 - t2;
+      if (rc == 0 && n == exp_len) ok++;
+    }
+    if (evidence_fnv_bytes(out, exp_len) != exp_hash) {
+      fprintf(stderr, "mut_build output changed\n");
+      free(out); return 4;
+    }
+    print_round(build_ns, free_ns, write_ns, 0, ok, 0, 0, exp_len, exp_hash);
+  }
+  free(out);
+  return 0;
+}
+
 int main(int argc, char **argv) {
   if (argc < 3) return 2;
   const char *mode = argv[1];
@@ -161,10 +338,129 @@ int main(int argc, char **argv) {
   uint64_t warm = argc > 5 ? strtoull(argv[5], NULL, 10) : 2;
   uint64_t rounds = argc > 6 ? strtoull(argv[6], NULL, 10) : 5;
   if (iters == 0 || rounds == 0) return 2;
+  if (strcmp(mode, "mut_build") == 0) {
+    (void)file; (void)qfile;
+    return run_mut_build(iters, warm, rounds);
+  }
 
   size_t len = 0;
   uint8_t *buf = read_file(file, &len);
   if (!buf) return 3;
+
+  if (strcmp(mode, "doc_write_compact") == 0 ||
+      strcmp(mode, "doc_write_pretty") == 0) {
+    uint32_t wflags = strcmp(mode, "doc_write_pretty") == 0
+                          ? ANJSON_WRITE_PRETTY_TWO_SPACES : 0;
+    size_t err = 0;
+    int64_t d0 = anjson_parse(buf, len, &err);
+    if (d0 <= 0) { fprintf(stderr, "doc_write setup parse failed at %zu\n", err);
+                   free(buf); return 4; }
+    size_t exp_len = 0;
+    int64_t qrc = anjson_doc_write(d0, wflags, NULL, 0, &exp_len);
+    if (qrc != ANJSON_ERR_BUFFER_TOO_SMALL || exp_len == 0) {
+      fprintf(stderr, "doc_write size query failed rc=%lld\n", (long long)qrc);
+      anjson_free(d0); free(buf); return 4;
+    }
+    size_t cap = len * 8 + 4096;
+    if (cap < exp_len + 1) cap = exp_len + 1;
+    uint8_t *out = (uint8_t *)malloc(cap);
+    if (!out) { anjson_free(d0); free(buf); return 5; }
+    size_t n0 = 0;
+    if (anjson_doc_write(d0, wflags, out, cap, &n0) != 0 || n0 != exp_len) {
+      fprintf(stderr, "doc_write setup write failed\n");
+      free(out); anjson_free(d0); free(buf); return 4;
+    }
+    uint64_t exp_hash = evidence_fnv_bytes(out, exp_len);
+    anjson_free(d0);
+    for (uint64_t i = 0; i < warm; i++) {
+      size_t e2 = 0;
+      int64_t d = anjson_parse(buf, len, &e2);
+      size_t n2 = 0;
+      if (d > 0) (void)anjson_doc_write(d, wflags, out, cap, &n2);
+      if (d > 0) anjson_free(d);
+    }
+    for (uint64_t r = 0; r < rounds; r++) {
+      uint64_t parse_ns = 0, write_ns = 0, free_ns = 0, ok = 0;
+      for (uint64_t i = 0; i < iters; i++) {
+        size_t e2 = 0;
+        uint64_t t0 = now_ns();
+        int64_t d = anjson_parse(buf, len, &e2);
+        uint64_t t1 = now_ns();
+        size_t n2 = 0;
+        int64_t rc = d > 0 ? anjson_doc_write(d, wflags, out, cap, &n2) : -1;
+        uint64_t t2 = now_ns();
+        if (d > 0) anjson_free(d);
+        uint64_t t3 = now_ns();
+        parse_ns += t1 - t0; write_ns += t2 - t1; free_ns += t3 - t2;
+        if (rc == 0 && n2 == exp_len) ok++;
+      }
+      if (evidence_fnv_bytes(out, exp_len) != exp_hash) {
+        fprintf(stderr, "doc_write output changed\n");
+        free(out); free(buf); return 4;
+      }
+      print_round(parse_ns, free_ns, write_ns, 0, ok, 0, 0, exp_len, exp_hash);
+    }
+    free(out); free(buf);
+    return 0;
+  }
+
+  if (strcmp(mode, "mut_parse_modify") == 0) {
+    size_t err = 0;
+    int64_t d0 = anjson_mut_parse(buf, len, &err);
+    if (d0 <= 0 || mut_probe_doc(d0) != 0) {
+      fprintf(stderr, "mut_parse setup failed at %zu\n", err);
+      if (d0 > 0) anjson_mut_free(d0);
+      free(buf); return 4;
+    }
+    size_t exp_len = 0;
+    int64_t qrc = anjson_mut_write(d0, 0, NULL, 0, &exp_len);
+    if (qrc != ANJSON_ERR_BUFFER_TOO_SMALL || exp_len == 0) {
+      anjson_mut_free(d0); free(buf); return 4;
+    }
+    size_t mcap = len * 8 + 4096;
+    if (mcap < exp_len + 65536) mcap = exp_len + 65536;
+    uint8_t *out = (uint8_t *)malloc(mcap);
+    if (!out) { anjson_mut_free(d0); free(buf); return 5; }
+    size_t n0 = 0;
+    if (anjson_mut_write(d0, 0, out, mcap, &n0) != 0 || n0 != exp_len) {
+      free(out); anjson_mut_free(d0); free(buf); return 4;
+    }
+    uint64_t exp_hash = evidence_fnv_bytes(out, exp_len);
+    anjson_mut_free(d0);
+    for (uint64_t i = 0; i < warm; i++) {
+      size_t e2 = 0;
+      int64_t d = anjson_mut_parse(buf, len, &e2);
+      if (d > 0) (void)mut_probe_doc(d);
+      size_t n2 = 0;
+      if (d > 0) (void)anjson_mut_write(d, 0, out, mcap, &n2);
+      if (d > 0) anjson_mut_free(d);
+    }
+    for (uint64_t r = 0; r < rounds; r++) {
+      uint64_t build_ns = 0, write_ns = 0, free_ns = 0, ok = 0;
+      for (uint64_t i = 0; i < iters; i++) {
+        size_t e2 = 0;
+        uint64_t t0 = now_ns();
+        int64_t d = anjson_mut_parse(buf, len, &e2);
+        int pr = d > 0 ? mut_probe_doc(d) : -1;
+        uint64_t t1 = now_ns();
+        size_t n2 = 0;
+        int64_t rc = (d > 0 && pr == 0)
+                         ? anjson_mut_write(d, 0, out, mcap, &n2) : -1;
+        uint64_t t2 = now_ns();
+        if (d > 0) anjson_mut_free(d);
+        uint64_t t3 = now_ns();
+        build_ns += t1 - t0; write_ns += t2 - t1; free_ns += t3 - t2;
+        if (rc == 0 && n2 == exp_len) ok++;
+      }
+      if (evidence_fnv_bytes(out, exp_len) != exp_hash) {
+        fprintf(stderr, "mut_parse output changed\n");
+        free(out); free(buf); return 4;
+      }
+      print_round(build_ns, free_ns, write_ns, 0, ok, 0, 0, exp_len, exp_hash);
+    }
+    free(out); free(buf);
+    return 0;
+  }
 
   if (strcmp(mode, "parse") == 0 || strcmp(mode, "access") == 0) {
     int access = strcmp(mode, "access") == 0;
