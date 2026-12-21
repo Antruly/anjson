@@ -2149,11 +2149,11 @@
     (let x (str.parse_f64_or (str.slice src off len) (const f64 0.0)))
     (return (call w_f64_to_bits h x)))
 
-  (fn w_digits8_fast
+  (fn w_digits8_word
     (private)
     (inline)
-    (params (src string) (off u64)) (ret u64) (effects alloc)
-    (let x (str.load_u64_le_unchecked src off))
+    (params (x u64)) (ret u64) (effects alloc)
+    ; Convert eight ASCII digit bytes packed little-endian into their value.
     (let p (band x (const u64 1085102592571150095)))
     (let q (add (mul p (const u64 10)) (shr p (const u64 8))))
     (let u (band q (const u64 71777214294589695)))
@@ -2162,6 +2162,13 @@
     (let lo (band r (const u64 65535)))
     (let hi (band (shr r (const u64 32)) (const u64 65535)))
     (return (add (mul lo (const u64 10000)) hi)))
+
+  (fn w_digits8_fast
+    (private)
+    (inline)
+    (params (src string) (off u64)) (ret u64) (effects alloc)
+    (let x (str.load_u64_le_unchecked src off))
+    (return (call w_digits8_word x)))
 
   (fn w_pair_val
     (private)
@@ -2704,6 +2711,17 @@
           (do)))
       (do))
     (let i (const u64 0))
+    (while (le (add i (const u64 32)) n)
+      (do
+        (call w_st64 (add op (add pos i))
+              (str.load_u64_le_unchecked src (add off i)))
+        (call w_st64 (add op (add pos (add i (const u64 8))))
+              (str.load_u64_le_unchecked src (add off (add i (const u64 8)))))
+        (call w_st64 (add op (add pos (add i (const u64 16))))
+              (str.load_u64_le_unchecked src (add off (add i (const u64 16)))))
+        (call w_st64 (add op (add pos (add i (const u64 24))))
+              (str.load_u64_le_unchecked src (add off (add i (const u64 24)))))
+        (set i (add i (const u64 32)))))
     (while (le (add i (const u64 16)) n)
       (do
         (call w_st64 (add op (add pos i))
@@ -2711,16 +2729,33 @@
         (call w_st64 (add op (add pos (add i (const u64 8))))
               (str.load_u64_le_unchecked src (add off (add i (const u64 8)))))
         (set i (add i (const u64 16)))))
-    (while (le (add i (const u64 8)) n)
+    (if (eq i n) (do (return (add pos n))) (do))
+    ; Copy the trailing 1..15 bytes with overlapping 8-byte stores.
+    (let rem (sub n i))
+    (if (ge rem (const u64 8))
       (do
         (call w_st64 (add op (add pos i))
               (str.load_u64_le_unchecked src (add off i)))
-        (set i (add i (const u64 8)))))
-    (while (lt i n)
+        (if (gt rem (const u64 8))
+          (do
+            (call w_st64 (add op (add pos (sub n (const u64 8))))
+                  (str.load_u64_le_unchecked src (add off (sub n (const u64 8))))))
+          (do)))
       (do
-        (call w_st8 (add op (add pos i))
-              (str.byte_at_unchecked src (add off i)))
-        (set i (add i (const u64 1)))))
+        (if (gt n (const u64 8))
+          (do
+            (call w_st64 (add op (add pos (sub n (const u64 8))))
+                  (str.load_u64_le_unchecked src (add off (sub n (const u64 8))))))
+          (do
+            (if (le (add off (const u64 8)) srclen)
+              (do (call w_st64 (add op pos) (str.load_u64_le_unchecked src off)))
+              (do
+                (let k (const u64 0))
+                (while (lt k n)
+                  (do
+                    (call w_st8 (add op (add pos k))
+                          (str.byte_at_unchecked src (add off k)))
+                    (set k (add k (const u64 1)))))))))))
     (return (add pos n)))
 
   (fn w_fst_indent
@@ -2776,6 +2811,21 @@
     (call w_st64 (add op pos) w)
     (return (add pos (const u64 6))))
 
+  (fn w_fst_danger_word
+    (private)
+    (inline)
+    (params (x u64)) (ret bool) (effects alloc)
+    ; Conservative byte test: true when any byte is < 32, quote or backslash.
+    (let hi (const u64 9259542123273814144))
+    (let ones (const u64 72340172838076673))
+    (let lt (band (band (sub x (const u64 2314885530818453536))
+                        (bitnot x)) hi))
+    (let q (bxor x (const u64 2459565876494606882)))
+    (let qz (band (band (sub q ones) (bitnot q)) hi))
+    (let b (bxor x (const u64 6655295901103053916)))
+    (let bz (band (band (sub b ones) (bitnot b)) hi))
+    (return (ne (bor lt (bor qz bz)) (const u64 0))))
+
   (fn w_fst_str_vec32
     (private)
     (params (op u64) (pos u64) (sh i64) (base u64) (len u64)) (ret u64)
@@ -2784,16 +2834,50 @@
     (call w_st8 (add op pos) (const u32 34))
     (let p (add pos (const u64 1)))
     (let i (const u64 0))
+    ; Fast path: pack eight u32 characters at a time and copy whole
+    ; 8-byte words when none of them needs escaping.
+    (while (le (add i (const u64 8)) len)
+      (do
+        (let a (add sbase (shl (add base i) (const u64 2))))
+        (let w0 (call w_rl a (const u64 0)))
+        (let w1 (call w_rl a (const u64 8)))
+        (let w2 (call w_rl a (const u64 16)))
+        (let w3 (call w_rl a (const u64 24)))
+        (let t0 (band (bor w0 (shr w0 (const u64 24))) (const u64 65535)))
+        (let t1 (band (bor w1 (shr w1 (const u64 24))) (const u64 65535)))
+        (let t2 (band (bor w2 (shr w2 (const u64 24))) (const u64 65535)))
+        (let t3 (band (bor w3 (shr w3 (const u64 24))) (const u64 65535)))
+        (let x (bor t0 (bor (shl t1 (const u64 16))
+                            (bor (shl t2 (const u64 32))
+                                 (shl t3 (const u64 48))))))
+        (if (not (call w_fst_danger_word x))
+          (do
+            (call w_st64 (add op p) x)
+            (set p (add p (const u64 8)))
+            (set i (add i (const u64 8))))
+          (do
+            (let j (const u64 0))
+            (while (lt j (const u64 8))
+              (do
+                (let c (band (shr x (shl j (const u64 3))) (const u64 255)))
+                (if (or (lt c (const u64 32))
+                        (or (eq c (const u64 34)) (eq c (const u64 92))))
+                  (do (set p (call w_fst_esc_byte op p (cast wrap u32 c))))
+                  (do
+                    (call w_st8 (add op p) (cast wrap u32 c))
+                    (set p (add p (const u64 1)))))
+                (set j (add j (const u64 1)))))
+            (set i (add i (const u64 8)))))))
     (while (lt i len)
       (do
-        (let c (band (call raw_ld_u32_local
+        (let ct (band (call raw_ld_u32_local
                        (add sbase (shl (add base i) (const u64 2))))
                      (const u32 255)))
-        (if (or (lt c (const u32 32))
-                (or (eq c (const u32 34)) (eq c (const u32 92))))
-          (do (set p (call w_fst_esc_byte op p c)))
+        (if (or (lt ct (const u32 32))
+                (or (eq ct (const u32 34)) (eq ct (const u32 92))))
+          (do (set p (call w_fst_esc_byte op p ct)))
           (do
-            (call w_st8 (add op p) c)
+            (call w_st8 (add op p) ct)
             (set p (add p (const u64 1)))))
         (set i (add i (const u64 1)))))
     (call w_st8 (add op p) (const u32 34))
@@ -2872,7 +2956,7 @@
         (let m1 (sub (shl (const u64 1) (shl fraclen (const u64 3))) (const u64 1)))
         (set w1 (bor (band w1 m1) (band zword (bitnot m1)))))
       (do))
-    (let a (call w_digits8_val w1))
+    (let a (call w_digits8_word w1))
     (let b (const u64 0))
     (if (gt fraclen (const u64 8))
       (do
@@ -2883,7 +2967,7 @@
             (let m2 (sub (shl (const u64 1) (shl rem (const u64 3))) (const u64 1)))
             (set w2 (bor (band w2 m2) (band zword (bitnot m2)))))
           (do))
-        (set b (call w_digits8_val w2)))
+        (set b (call w_digits8_word w2)))
       (do))
     (let sig (add (add (mul ipv (const u64 10000000000000000))
                        (mul a (const u64 100000000)))
