@@ -3,7 +3,8 @@
   (import "./anjson.anl"
     (only parse_result free_handle value_type validate minify_or
           resolve_data_cached_p dom_data_addr fast_f64_or_native node_string build_dom_tables
-          raw_string_view parse_doc_inplace parse_doc_strict_fast))
+          raw_string_view parse_doc_inplace parse_doc_strict_fast free_raw_vec
+          build_raw_array_tables))
   (import "./builder.anl"
     (only builder_new builder_free builder_reset builder_reserve
           builder_error builder_complete builder_data_addr builder_len
@@ -256,10 +257,10 @@
       (if (eq base (const u64 0)) (do (return (const unit))) (do))
       (let rdom (cast wrap i64 (call raw_ld_u64 base)))
       (let rinp (cast wrap i64 (call raw_ld_u64 (add base (const u64 8)))))
-      (let spar (call raw_ld_u64 (add base (const u64 296))))
-      (if (gt rdom (const i64 0)) (do (call free_handle rdom)) (do))
+      (if (gt rdom (const i64 0)) (do (call free_raw_vec rdom)) (do))
       (if (gt rinp (const i64 0)) (do (bytes.free rinp)) (do))
-      (if (eq rdom (const i64 0)) (do
+      (if (and (eq rdom (const i64 0)) (eq rinp (const i64 0))) (do
+        (let spar (call raw_ld_u64 (add base (const u64 296))))
         (if (ne spar (const u64 0))
           (do (call raw_st_u64 (add spar (const u64 24)) (const u64 0))) (do)))
         (do))
@@ -888,6 +889,19 @@
     (call raw_st_u64 (add car (const u64 296)) spare)
     (return (const unit)))
 
+  (fn setup_slack
+    (private)
+    (params (hdr u64) (sb u64) (se u64)) (ret unit)
+    (effects alloc) (safety unsafe)
+    (if (and (lt sb se) (ge (sub se sb) (const u64 24)))
+      (do
+        (call raw_st_u64 sb (add sb (const u64 24)))
+        (call raw_st_u64 (add sb (const u64 8)) (const u64 0))
+        (call raw_st_u64 (add sb (const u64 16)) se)
+        (call raw_st_u64 (add hdr (const u64 32)) sb))
+      (do))
+    (return (const unit)))
+
   (fn finish_runtime_doc
     (private)
     (params (domh i64) (ncount u32) (srclen u64) (inaddr u64) (inph i64))
@@ -906,6 +920,11 @@
     (call write_raw_header data ncount srclen pinaddr)
     (let car (add pinaddr (const u64 16)))
     (call write_raw_carrier car domh inph data inaddr (const u64 0))
+    (let capw (cast wrap u64 (vec.capacity_u32 domh)))
+    (let sbegin (add data (mul total (const u64 4))))
+    (let send (add data (mul capw (const u64 4))))
+    (call setup_slack data sbegin send)
+    (call build_raw_array_tables data)
     (return (cast wrap i64 (bor car (const u64 1)))))
 
   (fn finish_pool_doc
@@ -920,7 +939,54 @@
     (call write_raw_header hdr ncount srclen pin)
     (call write_raw_carrier base (const i64 0) (const i64 0) hdr inaddr meta)
     (call raw_st_u64 (add meta (const u64 24)) used)
+    (let avail (call raw_ld_u64 (add meta (const u64 16))))
+    (let pend (add base avail))
+    (let sbegin (add base (add (const u64 368) (shl (cast wrap u64 ncount) (const u64 4)))))
+    (let send (if (and (ge inaddr base) (lt inaddr pend)) inaddr pend))
+    (call setup_slack hdr sbegin send)
+    (call build_raw_array_tables hdr)
     (return (cast wrap i64 (bor base (const u64 1)))))
+
+  (fn parse_single_blob_small
+    (private)
+    (params (data (rawptr u8)) (len u64)) (ret i64)
+    (effects alloc) (safety unsafe)
+    (let ncap (call dom_cap_estimate len))
+    (let domoff (band (add len (const u64 15)) (const u64 18446744073709551600)))
+    (let total (add (add domoff (const u64 48))
+                    (add (shl ncap (const u64 4)) (const u64 320))))
+    (let blob (bytes.new total))
+    (if (le blob (const i64 0)) (do (return (const i64 0))) (do))
+    (if (not (bytes.set_len blob total))
+      (do (bytes.free blob) (return (const i64 0)))
+      (do))
+    (let baddr (bytes.data_addr blob))
+    (if (eq baddr (const u64 0))
+      (do (bytes.free blob) (return (const i64 0)))
+      (do))
+    (let cok (call copy_raw_to_raw (ptr.to_u64 data) len baddr))
+    (if (not cok)
+      (do (bytes.free blob) (return (const i64 0)))
+      (do))
+    (let s (call raw_string_view baddr len))
+    (let hdr (add baddr domoff))
+    (let node0 (add hdr (const u64 48)))
+    (let r (call parse_doc_strict_fast s baddr node0 ncap (const i64 0)))
+    (if (lt r (const i64 0))
+      (do (bytes.free blob) (return (const i64 0)))
+      (do))
+    (let ncount (call raw_ld_u32 (add hdr (const u64 20))))
+    (let pin (add hdr (add (const u64 48) (shl (cast wrap u64 ncount) (const u64 4)))))
+    (call raw_st_u64 pin baddr)
+    (call raw_st_u64 (add pin (const u64 8)) len)
+    (call write_raw_header hdr ncount len pin)
+    (let car (add pin (const u64 16)))
+    (call write_raw_carrier car (const i64 0) blob hdr baddr (const u64 0))
+    (let sbegin (add hdr (add (const u64 368) (shl (cast wrap u64 ncount) (const u64 4)))))
+    (let send (add baddr total))
+    (call setup_slack hdr sbegin send)
+    (call build_raw_array_tables hdr)
+    (return (cast wrap i64 (bor car (const u64 1)))))
 
   (fn parse_legacy_handle
     (private)
@@ -951,6 +1017,11 @@
     (private)
     (params (data (rawptr u8)) (len u64) (flags u32) (insitu bool) (errp u64))
     (ret i64) (effects alloc) (safety unsafe)
+    (if (and (not insitu) (and (eq flags (const u32 0)) (le len (const u64 65536))))
+      (do
+        (let sid (call parse_single_blob_small data len))
+        (if (gt sid (const i64 0)) (do (return sid)) (do)))
+      (do))
     (let inph (const i64 0))
     (let inaddr (const u64 0))
     (let s "")
