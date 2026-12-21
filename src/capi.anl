@@ -383,7 +383,8 @@
       (do (return (const i64 -3))) (do))
     (let off (call raw_ld_u32 (add na (const u64 8))))
     (let len (call raw_ld_u32 (add na (const u64 12))))
-    (if (ne (band off (const u32 2147483648)) (const u32 0))
+    (if (or (ne (band off (const u32 2147483648)) (const u32 0))
+            (ne (band kf (const u32 16)) (const u32 0)))
       (do
         (let dom (cast wrap i64 (call raw_ld_u64 base)))
         (let val (call node_string dom node))
