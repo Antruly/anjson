@@ -208,6 +208,69 @@ int main(int argc, char **argv) {
     return 0;
   }
 
+  if (strcmp(mode, "writer") == 0) {
+    uint32_t wflags = argc > 7 ? (uint32_t)strtoul(argv[7], NULL, 0) : 0;
+    size_t err = 0;
+    int64_t doc0 = anjson_parse(buf, len, &err);
+    if (doc0 <= 0) {
+      fprintf(stderr, "writer setup parse failed at %zu\n", err);
+      free(buf);
+      return 4;
+    }
+    size_t exp_len = 0;
+    int64_t qrc = anjson_doc_write(doc0, wflags, NULL, 0, &exp_len);
+    if (qrc != ANJSON_ERR_BUFFER_TOO_SMALL || exp_len == 0) {
+      fprintf(stderr, "writer setup size query failed rc=%lld\n", (long long)qrc);
+      anjson_free(doc0); free(buf); return 4;
+    }
+    size_t wcap = len * 8 + 4096;
+    if (wcap < exp_len + 1) wcap = exp_len + 1;
+    uint8_t *out = (uint8_t *)malloc(wcap);
+    if (!out) { anjson_free(doc0); free(buf); return 5; }
+    size_t wlen = 0;
+    int64_t wrc = anjson_doc_write(doc0, wflags, out, wcap, &wlen);
+    if (wrc != 0 || wlen != exp_len) {
+      fprintf(stderr, "writer setup write failed rc=%lld len=%zu\n",
+              (long long)wrc, wlen);
+      free(out); anjson_free(doc0); free(buf); return 4;
+    }
+    uint64_t exp_hash = fnv_bytes(out, exp_len);
+    anjson_free(doc0);
+    for (uint64_t i = 0; i < warm; i++) {
+      size_t e2 = 0;
+      int64_t d = anjson_parse(buf, len, &e2);
+      size_t n2 = 0;
+      if (d > 0) (void)anjson_doc_write(d, wflags, out, wcap, &n2);
+      if (d > 0) anjson_free(d);
+    }
+    for (uint64_t r = 0; r < rounds; r++) {
+      uint64_t parse_ns = 0, write_ns = 0, free_ns = 0, ok = 0;
+      for (uint64_t i = 0; i < iters; i++) {
+        size_t e2 = 0;
+        uint64_t t0 = now_ns();
+        int64_t d = anjson_parse(buf, len, &e2);
+        uint64_t t1 = now_ns();
+        size_t n2 = 0;
+        int64_t rc = anjson_doc_write(d, wflags, out, wcap, &n2);
+        uint64_t t2 = now_ns();
+        if (d > 0) anjson_free(d);
+        uint64_t t3 = now_ns();
+        parse_ns += t1 - t0;
+        write_ns += t2 - t1;
+        free_ns += t3 - t2;
+        if (rc == 0 && n2 == exp_len) ok++;
+      }
+      if (fnv_bytes(out, exp_len) != exp_hash) {
+        fprintf(stderr, "writer output changed\n");
+        free(out); free(buf); return 4;
+      }
+      print_round(parse_ns, free_ns, write_ns, 0, ok, 0, 0, exp_len, exp_hash);
+    }
+    free(out);
+    free(buf);
+    return 0;
+  }
+
   if (strcmp(mode, "stringify") == 0) {
     size_t err = 0;
     int64_t doc = anjson_parse(buf, len, &err);
