@@ -144,6 +144,101 @@ with `*out_len = 0` when the string is empty, otherwise `-5` with
 `*out_len = len`. Returned strings are the decoded value (JSON escapes such as
 `\n` are decoded) and may contain embedded NUL bytes.
 
+## DOM access, iteration and RFC 6901 JSON Pointer
+
+`include/anjson.h` also exposes read-only DOM access, stack iterators and
+`anjson_ptr_get` over parsed documents (`src/capi.anl`). Typed path helpers
+above remain unchanged and compatible.
+
+### Values and ownership
+
+`anjson_val` is an opaque borrowed value handle owned by its document. `NULL`
+means no value (missing key, out-of-range index, unresolved pointer, invalid
+argument or allocation failure); a JSON `null` is a non-NULL handle with
+`ANJSON_TYPE_NULL`. Handles are valid until `anjson_free(doc)` and are
+invalidated by it. Handles must not be used with a different document.
+
+Borrowed bytes returned by `anjson_str_data`, `anjson_obj_iter_key`,
+`anjson_kv.key` and `anjson_obj_iter_next_kv` belong to the document (decoded
+escaped strings/keys are materialized lazily) and stay valid until
+`anjson_free(doc)`. They may contain embedded NUL bytes; always use the
+explicit length. Keys are matched as exact decoded byte sequences (first
+duplicate wins for lookup; iteration preserves every entry in parse order).
+Empty keys are valid; `anjson_obj_get` takes a NUL-terminated key, while
+`anjson_obj_getn` accepts `(NULL, 0)` for the empty key and arbitrary byte
+lengths (and rejects `NULL` with non-zero length).
+
+| Function | Semantics / error returns |
+| --- | --- |
+| `anjson_doc_root(doc)` | root handle, or `NULL` for invalid handle |
+| `anjson_val_type(val)` | `ANJSON_TYPE_*` (0 invalid) |
+| `anjson_val_is_null(val)` | `true` iff non-NULL handle of type null |
+| `anjson_obj_len(obj)` / `anjson_arr_len(arr)` | member/element count, `-1` on NULL or type mismatch |
+| `anjson_obj_get(obj, key)` | first matching member for NUL-terminated key or `NULL` |
+| `anjson_obj_getn(obj, key, key_len)` | same with explicit byte length |
+| `anjson_arr_get(arr, idx)` | element or `NULL` when out of range/wrong type/NULL |
+| `anjson_arr_get_first/last(arr)` | first/last element or `NULL` when empty/wrong type |
+| `anjson_str_len(val)` | decoded byte length, `-1` on mismatch/NULL |
+| `anjson_str_data(val, &len)` | borrowed decoded bytes (len written; may be 0) or `NULL` |
+| `anjson_str_copy(val, out, cap, &len)` | same return codes/buffer/NUL rules as `anjson_path_string` (`0`, `-1`, `-2`, `-3`, `-5`) |
+| `anjson_val_i64/u64/f64/bool/raw(val, fallback)` | typed getter; `fallback` on NULL/type mismatch/overflow; `i64` accepts signed and unsigned `<= INT64_MAX`; `u64` accepts only unsigned (rejects `-0`); `f64` converts integers and reals; `raw` returns int bits, IEEE-754 bits, `0/1` for bool, `0` for null |
+
+### Iterators
+
+`anjson_obj_iter` / `anjson_arr_iter` are caller-allocated opaque stack
+structs (`_state[8]`). `init` returns `false` for NULL/wrong type/out-of-memory;
+`init_unchecked` is an unchecked variant for a value already known to be the
+right container type. `free` is a no-op kept for symmetry. Iteration walks
+members/elements in DOM parse order, including duplicate keys. A container
+value handle may be used to nest iterators. Iterators borrow the document and
+must not outlive `anjson_free(doc)`.
+
+- Object: `init`, `has_next`, `next` → value handle (`NULL` at end),
+  `key` → borrowed key of the last returned value, `next_kv` →
+  `1` entry, `0` at end, `-1` for NULL iterator/out pointer; writes
+  `{key, key_len, val, val_type}`.
+- Array: `init`, `has_next`, `next` → value handle, `next_info` → value plus
+  type code (type output is reset to 0 at end/invalid iterator), `free`.
+
+### `anjson_val anjson_ptr_get(int64_t doc, const uint8_t *ptr, size_t ptr_len)`
+
+Resolves an RFC 6901 JSON Pointer against the document root. `ptr_len == 0`
+(including `ptr == NULL`) returns the root. A non-empty pointer must start
+with `/`. Tokens are separated by `/`; empty tokens are valid. `~1` decodes to
+`/`, `~0` decodes to `~` in one left-to-right pass (`~01` → `~1`); any other
+`~` escape or trailing `~` fails (`NULL`). NUL is an ordinary pointer byte,
+matching `yyjson_ptr_getn`. Object tokens match decoded key bytes (first
+duplicate wins). Array tokens must be `0` or a decimal integer without leading
+zeros; `-` (append), negative/empty/non-numeric tokens, overflow and
+out-of-range indices fail. Scalar/type mismatches fail. A pointer to JSON null
+returns a non-NULL null handle. Results for paths up to 48 bytes are cached
+per document; resolution is read-only and repeatable. Invalid doc handle, NULL
+`ptr` with non-zero length, or oversized lengths return `NULL`.
+
+### Header inline fast paths and semantics vs yyjson 0.13.0
+
+The header ships optional inline implementations of the read-only accessors
+and iterators for the current 64-bit Linux ABI. Define `ANJSON_NO_FAST_INLINE`
+before including `anjson.h` to call only exported shared-library symbols; all
+exported symbols remain available to FFI/ctypes. Value handles returned by
+either path may be passed to exported symbols; iterator structs must be used
+with one consistent path (the inline layout and exported layout differ), and
+value handles may carry a low-bit type tag inside the header path. The header
+inline layout reads internal document/proxy records and is not a stable binary
+format; use the exported ABI for long-term portability.
+
+Pointer parity was tested against yyjson 0.13.0 with
+`tests/dom_access_yyjson_parity.py` (234 paths total: 195 corpus paths across five
+corpora + 39 handcrafted edge paths, all aligned): empty pointer = root (except `anjson_ptr_get(doc, NULL, 0)`
+is accepted as root while `yyjson_ptr_getn(root, NULL, 0)` rejects a NULL
+pointer argument), `~0`/`~1`/`~01`, empty tokens, Unicode/NUL/escaped keys,
+first-duplicate lookup, leading-zero/`-`/negative/overflow/out-of-range array
+tokens, type mismatches and invalid escapes agree. `anjson_obj_getn`/
+`anjson_arr_get`/iterators are new read-side APIs with no direct yyjson ABI
+symbol names; the benchmark harness compares equivalent predicates and
+payloads against yyjson and checks equal checksums. Deep copy, equality and
+mutation are not part of this read-only API yet.
+
 ### `int64_t anjson_validate(const uint8_t *data, size_t len, size_t *error_offset)`
 
 Returns `0` when the input is valid JSON or the arguments are invalid
@@ -432,13 +527,17 @@ same-source benchmark comparison.
 
 ## Implementation notes
 
-- **Opaque handle carrier.** The id returned to C is a 16-byte `bytes` handle
-  storing two full 64-bit AnLang handles: the DOM handle at offset 0 and the
-  input `bytes` handle at offset 8. Native AnLang handles are 64-bit pointers,
-  so packing both into 32-bit halves would truncate them. `free` unpacks the
-  DOM handle (which unpins the source string), frees the input buffer, then
-  frees the carrier. `parse_result` pins the parsed input in native builds, so
-  the input copy must stay alive until `free`.
+- **Opaque handle carrier.** The id returned to C is a `bytes` handle whose
+  data block (9152 bytes) stores the DOM handle, input `bytes` handle, cached
+  DOM/input addresses, lazily allocated proxy/side pools, chunks for decoded
+  escaped bytes, a per-document pointer cache, an aligned 256-slot object
+  lookup table with a small trailer of per-document constants (doc/proxy/DOM
+  bases), and the existing path-prefix cache. `free` releases decoded chunks,
+  proxy/side pools, pointer cache, DOM handle, input buffer and carrier.
+  `parse_result` pins the parsed input in native builds, so the input copy
+  must stay alive until `free`. The pooled proxy records carry side pointers,
+  table pointers, packed short string pointer/length pairs, or node addresses;
+  they are read only by the header inline path and exported C ABI helpers.
 - **Temporary path buffers.** Each query copies the C path into a temporary
   `bytes` handle (via `bytes.new_from_raw`), takes a short-lived
   `bytes.as_string` view, calls the corresponding `anjson` function, and frees
@@ -465,6 +564,24 @@ same-source benchmark comparison.
   anjson_path_i64         anjson_path_f64
   anjson_path_bool        anjson_path_string
   anjson_validate         anjson_minify
+
+  anjson_doc_root         anjson_val_type
+  anjson_val_is_null      anjson_obj_len
+  anjson_obj_get          anjson_obj_getn
+  anjson_arr_len          anjson_arr_get
+  anjson_arr_get_first    anjson_arr_get_last
+  anjson_str_len          anjson_str_data
+  anjson_str_copy         anjson_val_i64
+  anjson_val_u64          anjson_val_f64
+  anjson_val_bool         anjson_val_raw
+  anjson_obj_iter_init    anjson_obj_iter_has_next
+  anjson_obj_iter_next    anjson_obj_iter_key
+  anjson_obj_iter_next_kv anjson_obj_iter_free
+  anjson_arr_iter_init    anjson_arr_iter_has_next
+  anjson_arr_iter_next    anjson_arr_iter_next_info
+  anjson_arr_iter_free    anjson_obj_iter_init_unchecked
+  anjson_arr_iter_init_unchecked anjson_ptr_get
+  anjson__ensure_proxies_for anjson__val_key anjson__iter_key_escaped
 
   anjson_builder_new            anjson_builder_free
   anjson_builder_reset          anjson_builder_reserve
@@ -496,11 +613,13 @@ same-source benchmark comparison.
   validation.
 - Only Linux ELF x86-64 is currently supported by `anlangc build --shared`;
   Windows/macOS export support depends on the AnLang toolchain.
-- The library exposes byte-buffer strings, scalar lookups, the compact
-  streaming builder/writer, and validation/minify entry points; there is no
-  streaming parser, DOM iteration/mutation API, `add_json_from_doc` helper or
-  callback interface in the C ABI yet. Builder serialization is compact only
-  and rejects non-finite doubles.
+- The library exposes byte-buffer strings, scalar lookups, read-only DOM
+  access/iteration and RFC 6901 pointer resolution, the compact streaming
+  builder/writer, and validation/minify entry points. There is no streaming
+  parser, mutable DOM, deep-copy/equality helper, `add_json_from_doc` helper
+  or callback interface in the C ABI yet. Builder serialization is compact
+  only and rejects non-finite doubles. Deep copy/equality are documented as
+  not covered in this read-only API.
 - Strings returned by `anjson_path_string` can contain arbitrary bytes
   including NUL; always use the returned length and do not rely on NUL
   termination unless you allocated `cap >= len + 1`.

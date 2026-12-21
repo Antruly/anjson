@@ -55,7 +55,11 @@ AnLang module (`src/anjson.anl`):
   [`docs/JSON_BUILDER.md`](docs/JSON_BUILDER.md).
 - **JSON Pointer.** `pointer_escape`, `pointer_unescape_or` and
   `pointer_join_or` implement RFC 6901 token handling with strict fallback
-  semantics.
+  semantics. The C ABI adds read-only DOM access (`anjson_doc_root`,
+  `anjson_obj_getn`, `anjson_arr_get`, typed getters, string copy),
+  stack-based object/array iterators and RFC 6901 `anjson_ptr_get` with
+  per-document pointer and lookup caches; see
+  [`docs/C_API.md`](docs/C_API.md).
 - **Semantic parity gate.** `tests/json_native_parity.py` compares the compiled
   native binary against the reference interpreter byte-for-byte on 113 cases,
   deep nesting (2000 and 10000 levels), and 1000 parse/free reuses with ASan
@@ -134,8 +138,10 @@ full export list and semantics, and `tests/` for executable examples.
 ## C ABI / calling from other languages
 
 `make lib` builds `build/libanjson.so` with `anlangc build --shared`. The
-wrapper in `src/capi.anl` (`(module anjson.capi)`) exports 40 C symbols (12
-parse/query/validate/minify + 28 builder/writer) declared in
+wrapper in `src/capi.anl` (`(module anjson.capi)`) exports 72 public C symbols
+(12 parse/query/validate/minify + 28 builder/writer + 32 DOM access/iterator/
+pointer; three internal `anjson__*` helpers are also exported for the inline
+fast paths) declared in
 [`include/anjson.h`](include/anjson.h); the full reference is in
 [`docs/C_API.md`](docs/C_API.md) and the builder/HttpArena benchmark is in
 [`docs/JSON_BUILDER.md`](docs/JSON_BUILDER.md). The toolchain must include `build --shared`
@@ -230,7 +236,8 @@ predicates, scalar getters, string equality). `yyjson_doc`/`yyjson_val` are
 opaque; non-zero read flags, iterators, mutable/writer/Pointer APIs, allocator
 hooks and direct struct-field access are not supported in v0. `yyjson_get_str`
 lazily caches a NUL-terminated copy per value and node pointers are
-document-owned proxies.
+document-owned proxies. The native `anjson.h` API additionally provides DOM
+access/iteration and RFC 6901 JSON Pointer resolution.
 
 ```sh
 make yyjson-compat-test
@@ -334,7 +341,9 @@ Pre-1.0 and under active development. All suites pass on Linux x86_64 with the
 pinned AnLang toolchain snapshot: 113-case native/interpreter parity
 (`deep=2000/10000`, `reuse=1000`, ASan leak checks), smoke suites for escaping,
 query paths, writers, unescaping and JSON Pointer, the C ABI ctypes/C11 smoke
-tests (`make capi-test`), the JSON builder ctypes/C11 smoke tests
+tests (`make capi-test`, inline and `ANJSON_NO_FAST_INLINE` ABI-only C11
+builds), DOM-access/JSON-Pointer yyjson parity (`make dom-access-parity`,
+234 paths: 195 corpus + 39 edge), the JSON builder ctypes/C11 smoke tests
 (`make builder-test`), the yyjson-compat C11 smoke test
 (`make yyjson-compat-test`), JSONTestSuite conformance (318 files: 95 `y_`, 188
 `n_`, 35 `i_`; all `y_`/`n_` pass, 318/318 native AnLang consistency, 0 `i_`

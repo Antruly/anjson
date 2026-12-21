@@ -607,6 +607,138 @@ and nlohmann/json rows appear only when `JSON_LIBS_DIR` contains
 The measurement host has background load; treat absolute times as
 order-of-magnitude and relative comparisons measured in one pass.
 
+## DOM access, iteration and RFC 6901 JSON Pointer C ABI (`tests/bench/bench_dom_access.py`)
+
+Measured with `tests/bench/bench_dom_access.py` (shared C harness
+`tests/bench/cabi/dom_access_bench.c`, compiled twice: `-DUSE_ANJSON` against
+`build/libanjson.so`, and against reference yyjson 0.13.0). Inputs are the 12
+standard + representative corpora from `tests/bench/evidence/manifest.json`
+(SHA-256 and byte-size verified before running; the two `stress` fixtures are
+excluded). Each corpus uses 20-50 JSON Pointer paths (resolving paths plus 5
+misses, including `~0`/`~1` syntax and escaped-key hits where present), 6-8
+fixed access ops, and identical iteration counts for both libraries; whole-doc
+iteration (`obj`/`arr`) uses the manifest's `bench.iters` per corpus (15/8/5/
+1/2/1/2/10/1/3/10/10) and warmup, `ptr` uses ~2040 path-set iterations/round,
+`acc` 15,000 op-set iterations/round. Checksums for every mode are required to
+be identical between anjson and yyjson and stable across all passes/rounds.
+
+Protocol: 3 alternating passes x 15 timed rounds (45 raw samples per cell);
+odd passes reverse library order; pinned with `taskset` to an idle P-core
+(CPU 0 selected for both groups); host load average `[6.11, 6.84, 6.71]` to
+`[6.18, 6.72, 6.68]` (group 1) and `[6.00, 6.67, 6.67]` to `[6.00, 6.64,
+6.66]` (group 2). The 12 corpora were split into two 3x15 invocations to stay
+within the 300 s per-command budget; same binaries/protocol/settings. Host
+background load makes absolute values drift; min/median/p10/p90 are computed
+from all recorded rounds over raw per-round values, with no round discarded.
+
+Build: `anlangc build --shared src/capi.anl -o build/libanjson.so` (default
+profile); C drivers `clang -std=c11 -O3 -march=native`. SHA-256 of recorded
+artifacts: `libanjson.so` `8656c7cc05e2a9f49c0ee801e646caeac2d17f2a179b862ce0199b115d197343`,
+`include/anjson.h` `d7c4eba12048d7fcb1adf5d5d1fea976797157aed270223b6211f920aa4bb1f1`,
+`src/capi.anl` `5debb55814340532dadee1457abd9e6d5bdd0ce426fcb5e8fd227dfa6d9e0f21`,
+`yyjson.c` `21d00e51fa0bed0b00d39961452d848339cd04a08e11bb77733362855942bcfa`, `yyjson.h`
+`6ac4480073ffab1f7ddc986dce4861c46801bc82a29e96975f4ce0f1c0cd8b4a`. Compilers: `Ubuntu clang version 18.1.3 (1ubuntu1)`;
+`anlangc 0.1.0` (`anlangc` sha256
+`b61771e908b6d15a9b26bef1e0b7dac0e750958c56503115e8a54e550b4afa8f`).
+
+Raw files: `results/dom_access_evidence.json` (sha256 `79c98bf8988c8a0eb48f73f72857732c633f0233cf770aefc3b9b2342fe9aa2d`) and
+`results/dom_access_evidence_samples.csv` (4,320 raw round rows; sha256
+`9ae6017a7546f892257367c55368168050349f2da38eb38dacdf6c9ff8055d6b`). Units are nanoseconds per work unit (one path get for `ptr`, one
+whole-document traversal for `obj`/`arr`, one 8-op access set for `acc`);
+lower is faster. Target ratio `anjson/yyjson <= 0.769x`.
+
+| corpus | mode | anjson min/med/p10/p90 ns | yyjson min/med/p10/p90 ns | ratio min/med | target |
+| --- | --- | --- | --- | --- | --- |
+| `twitter` | ptr | 24.52 / 25.17 / 24.80 / 25.59 | 67.58 / 69.41 / 68.25 / 72.10 | 0.363 / 0.363 | PASS |
+| `twitter` | obj | 27565.60 / 29599.93 / 27770.93 / 30417.93 | 41396.47 / 42152.13 / 41588.96 / 43944.96 | 0.666 / 0.702 | PASS |
+| `twitter` | arr | 22986.67 / 23392.47 / 23089.76 / 23899.69 | 38206.33 / 38900.00 / 38537.96 / 39536.60 | 0.602 / 0.601 | PASS |
+| `twitter` | acc | 127.08 / 130.39 / 127.39 / 135.16 | 545.27 / 571.35 / 556.77 / 585.07 | 0.233 / 0.228 | PASS |
+| `citm` | ptr | 43.20 / 44.82 / 43.62 / 47.08 | 62.75 / 65.53 / 63.19 / 67.84 | 0.688 / 0.684 | PASS |
+| `citm` | obj | 132663.12 / 139503.00 / 133702.55 / 146600.50 | 144608.12 / 153788.12 / 146132.55 / 159540.15 | 0.917 / 0.907 | FAIL |
+| `citm` | arr | 123604.75 / 129647.38 / 124933.53 / 135257.65 | 131303.12 / 141437.00 / 136487.42 / 147944.67 | 0.941 / 0.917 | FAIL |
+| `citm` | acc | 97.22 / 98.95 / 98.19 / 105.24 | 98.66 / 107.57 / 102.15 / 111.41 | 0.985 / 0.920 | FAIL |
+| `canada` | ptr | 21.13 / 22.23 / 21.67 / 23.53 | 150.66 / 160.78 / 153.25 / 246.60 | 0.140 / 0.138 | PASS |
+| `canada` | obj | 277255.40 / 301679.20 / 281769.76 / 331740.68 | 490925.80 / 555021.40 / 518159.32 / 858615.60 | 0.565 / 0.544 | PASS |
+| `canada` | arr | 321382.00 / 342872.60 / 322642.16 / 368075.68 | 458173.20 / 520268.80 / 467238.64 / 932438.12 | 0.701 / 0.659 | PASS |
+| `canada` | acc | 137.84 / 153.00 / 138.82 / 157.28 | 6850.38 / 7551.38 / 7227.63 / 8121.85 | 0.020 / 0.020 | PASS |
+| `npm_cli_package_lock` | ptr | 32.00 / 34.48 / 33.17 / 35.12 | 64.04 / 71.63 / 66.45 / 73.81 | 0.500 / 0.481 | PASS |
+| `npm_cli_package_lock` | obj | 31243.70 / 33474.80 / 31804.76 / 35835.36 | 44589.20 / 50902.40 / 47407.46 / 55388.36 | 0.701 / 0.658 | PASS |
+| `npm_cli_package_lock` | arr | 28318.80 / 32275.80 / 28992.88 / 41662.56 | 42864.20 / 47566.70 / 44083.48 / 51680.54 | 0.661 / 0.679 | PASS |
+| `npm_cli_package_lock` | acc | 113.39 / 119.50 / 114.46 / 127.13 | 106.10 / 121.52 / 107.31 / 128.82 | 1.069 / 0.983 | FAIL |
+| `vega_flights` | ptr | 14.67 / 15.24 / 14.86 / 15.75 | 5153.75 / 6186.23 / 5556.12 / 7026.79 | 0.003 / 0.002 | PASS |
+| `vega_flights` | obj | 74630.60 / 78526.10 / 75963.86 / 83549.48 | 116362.60 / 123161.60 / 117441.86 / 132231.58 | 0.641 / 0.638 | PASS |
+| `vega_flights` | arr | 58166.30 / 60648.10 / 58507.36 / 63062.78 | 108475.60 / 112997.90 / 109446.56 / 123470.20 | 0.536 / 0.537 | PASS |
+| `vega_flights` | acc | 90.14 / 94.04 / 91.12 / 98.21 | 8290.87 / 9185.82 / 8857.69 / 10498.69 | 0.011 / 0.010 | PASS |
+| `gemoji_emoji` | ptr | 15.39 / 15.83 / 15.53 / 17.07 | 2830.81 / 3034.84 / 2855.51 / 3471.28 | 0.005 / 0.005 | PASS |
+| `gemoji_emoji` | obj | 40871.80 / 45056.20 / 41081.38 / 51353.42 | 54296.20 / 58731.00 / 54467.76 / 61960.22 | 0.753 / 0.767 | PASS |
+| `gemoji_emoji` | arr | 38243.50 / 38871.60 / 38484.88 / 44882.90 | 51743.10 / 55698.70 / 52488.86 / 60034.86 | 0.739 / 0.698 | PASS |
+| `gemoji_emoji` | acc | 97.86 / 101.97 / 98.22 / 111.11 | 86.40 / 91.39 / 87.88 / 104.18 | 1.133 / 1.116 | FAIL |
+| `github_openapi` | ptr | 27.02 / 27.57 / 27.29 / 31.50 | 46.03 / 47.97 / 46.28 / 52.18 | 0.587 / 0.575 | PASS |
+| `github_openapi` | obj | 1358064.00 / 1455873.00 / 1371044.40 / 1696273.80 | 1414280.00 / 1576316.00 / 1448017.40 / 1727177.20 | 0.960 / 0.924 | FAIL |
+| `github_openapi` | arr | 1264553.00 / 1434660.00 / 1276564.80 / 1567932.20 | 1351648.00 / 1477450.00 / 1367679.40 / 1531710.40 | 0.936 / 0.971 | FAIL |
+| `github_openapi` | acc | 132.60 / 146.60 / 133.01 / 154.72 | 119.15 / 123.88 / 119.63 / 129.64 | 1.113 / 1.183 | FAIL |
+| `npm_react` | ptr | 30.49 / 32.66 / 30.93 / 34.69 | 51.81 / 53.62 / 52.02 / 59.15 | 0.588 / 0.609 | PASS |
+| `npm_react` | obj | 655131.50 / 722254.00 / 671538.60 / 869671.50 | 678933.50 / 775614.00 / 694656.80 / 891630.30 | 0.965 / 0.931 | FAIL |
+| `npm_react` | arr | 564997.50 / 593810.00 / 571678.70 / 624613.30 | 647512.00 / 670597.50 / 655035.00 / 753682.30 | 0.873 / 0.885 | FAIL |
+| `npm_react` | acc | 108.10 / 119.35 / 109.00 / 124.90 | 96.21 / 100.29 / 97.47 / 115.60 | 1.124 / 1.190 | FAIL |
+| `npm_typescript` | ptr | 33.27 / 34.44 / 33.54 / 35.05 | 56.33 / 58.09 / 57.33 / 60.59 | 0.591 / 0.593 | PASS |
+| `npm_typescript` | obj | 1768472.00 / 1965543.00 / 1839182.80 / 2081133.40 | 1804383.00 / 2152801.00 / 1866321.40 / 2913274.00 | 0.980 / 0.913 | FAIL |
+| `npm_typescript` | arr | 1607865.00 / 1765558.00 / 1653855.00 / 1812374.60 | 1602120.00 / 2054246.00 / 1849407.20 / 2706711.80 | 1.004 / 0.859 | FAIL |
+| `npm_typescript` | acc | 123.66 / 125.12 / 124.40 / 129.98 | 106.13 / 112.79 / 107.90 / 195.55 | 1.165 / 1.109 | FAIL |
+| `npm_webpack` | ptr | 30.32 / 32.50 / 30.74 / 46.27 | 53.01 / 55.64 / 53.29 / 61.70 | 0.572 / 0.584 | PASS |
+| `npm_webpack` | obj | 276857.50 / 332632.50 / 290523.60 / 435735.10 | 341165.50 / 429394.50 / 353411.40 / 510926.30 | 0.812 / 0.775 | FAIL |
+| `npm_webpack` | arr | 225996.00 / 248855.50 / 232330.40 / 266222.60 | 319464.00 / 350118.50 / 321574.70 / 368422.80 | 0.707 / 0.711 | PASS |
+| `npm_webpack` | acc | 113.94 / 118.69 / 114.60 / 121.68 | 96.03 / 103.87 / 98.20 / 113.42 | 1.186 / 1.143 | FAIL |
+| `geojson_geo_countries` | ptr | 23.12 / 23.85 / 23.18 / 24.41 | 97.45 / 101.67 / 97.81 / 106.95 | 0.237 / 0.235 | PASS |
+| `geojson_geo_countries` | obj | 4060395.00 / 4199007.00 / 4114484.60 / 4319242.40 | 5305278.00 / 5588121.00 / 5420177.00 / 5814314.60 | 0.765 / 0.751 | PASS |
+| `geojson_geo_countries` | arr | 4319664.00 / 4482751.00 / 4380437.40 / 4713446.00 | 4822859.00 / 5349536.00 / 4977353.40 / 5667763.40 | 0.896 / 0.838 | FAIL |
+| `geojson_geo_countries` | acc | 144.70 / 151.78 / 145.31 / 157.14 | 115.07 / 127.25 / 116.28 / 131.61 | 1.257 / 1.193 | FAIL |
+| `natural_earth_places` | ptr | 18.00 / 18.59 / 18.22 / 19.78 | 50.90 / 53.65 / 51.48 / 56.11 | 0.354 / 0.346 | PASS |
+| `natural_earth_places` | obj | 176938.00 / 218121.67 / 181397.53 / 297346.40 | 362027.67 / 480189.00 / 378604.40 / 610865.73 | 0.489 / 0.454 | PASS |
+| `natural_earth_places` | arr | 146468.67 / 160477.33 / 148023.40 / 177125.33 | 312509.00 / 351182.33 / 315415.07 / 386169.40 | 0.469 / 0.457 | PASS |
+| `natural_earth_places` | acc | 112.60 / 118.03 / 113.00 / 127.39 | 93.96 / 99.59 / 97.58 / 104.81 | 1.198 / 1.185 | FAIL |
+
+Result: 29 of 48 cells meet both min and median `<= 0.769x`; all 12 `ptr`
+cells pass (0.002x-0.688x, per-document pointer cache + 256-slot lookup table
+vs uncached yyjson pointer traversal); 7/12 `obj` and 7/12 `arr` cells pass;
+3/12 `acc` cells pass. Failed cells (19): `citm` obj/arr/acc, `npm_cli` acc,
+`gemoji` acc, `github_openapi` obj/arr/acc, `npm_react` obj/arr/acc,
+`npm_typescript` obj/arr/acc, `npm_webpack` obj/acc, `geojson` arr/acc,
+`natural_earth` acc. Worst cell: `geojson_geo_countries/acc`
+1.257x min / 1.193x median.
+
+Root causes of the failures (measured, not hidden):
+- `acc` typed string/field access remains ~1.0-1.25x of yyjson on most
+  corpora: yyjson stores values inline in 16-byte `yyjson_val` structs and
+  inlines object lookup/string getters, while the AnLang C ABI value handle is
+  a proxy address over a separate 16-byte DOM node arena; despite packed short
+  string pointer+length pairs, a parent-keyed 256-slot cache, and table
+  trailers avoiding side-pool touches, the proxy/table/key-fingerprint
+  indirection still costs more than yyjson's inline struct access on these
+  4-20 lookup micro-chains. `twitter`, `canada` and `vega_flights` pass
+  because the measured mix there is dominated by repeated hot fields or
+  numeric/bool/real lookups.
+- `obj`/`arr` whole-document traversal is memory-traffic bound: containers
+  still touch the 16-byte proxy pool (one cache line per 4 proxies) in
+  addition to the 16-byte node arena, whereas yyjson walks a single compact
+  `yyjson_val` array. Removing side-record touches from iterator init brought
+  large-corpus traversal down from ~1.5-1.6x to 0.45-0.97x on most corpora;
+  the remaining 0.91-0.97x cells (citm/github/npm_react/typescript) and
+  `geojson` arr (0.84x median) are within ~7-17% of the target. `npm_webpack`
+  obj misses by 0.6-4.3 percentage points (0.775x median).
+- `ptr` is dominated by anjson's 48-byte path cache vs yyjson resolving each
+  pointer afresh (misses are not cached and remain in the path set); even the
+  miss paths are included in the same checksum-verified set. These ratios are
+  not a claim about uncached pointer resolution.
+- `obj`/`arr`/`acc` ratios compare equivalent APIs implemented on different
+  data structures (proxy/node/side vs inline val), not identical code.
+
+Limitations: host load ~6 made absolute timings drift (p90 outliers); min and
+median are both reported and either above 0.769x counts as FAIL. Deep
+copy/equality/mutation are not implemented. The header inline path reads the
+current 64-bit Linux internal layout; define `ANJSON_NO_FAST_INLINE` for the
+exported-symbols-only ABI (same semantics, slower).
+
 ## Semantic parity gate
 
 `tests/json_native_parity.py` builds the generated corpus into a native binary

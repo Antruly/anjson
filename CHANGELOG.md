@@ -7,6 +7,31 @@ Entries are generated from conventional commit subjects.
 
 ## [Unreleased]
 
+
+### Added
+
+- C ABI read-only DOM access: `anjson_doc_root`, `anjson_val_type`,
+  `anjson_val_is_null`, `anjson_obj_len/get/getn`, `anjson_arr_len/get/
+  get_first/get_last`, `anjson_str_len/data/copy`, `anjson_val_i64/u64/f64/
+  bool/raw`.
+- Stack object/array iterators (`anjson_obj_iter_*`, `anjson_arr_iter_*`)
+  preserving parse order and duplicate keys; combined `anjson_kv` entry output.
+- RFC 6901 `anjson_ptr_get(doc, ptr, ptr_len)` with `~0`/`~1` decoding, empty
+  pointer root, strict array-index rules, NUL-safe tokens and per-document
+  pointer/lookup caches.
+- Optional header inline fast paths (`include/anjson.h`) with
+  `ANJSON_NO_FAST_INLINE` ABI-only mode; mixed header/exported value handles are
+  supported.
+- `tests/dom_access_yyjson_parity.py`, C ABI benchmark
+  `tests/bench/bench_dom_access.py` over the 12 standard/representative
+  evidence corpora, and extended C11/ctypes smoke tests.
+
+### Fixed
+
+- C ABI lookup caches and document carrier records are zero-initialized, and
+  handles produced by header inline code can be passed safely to exported
+  symbols.
+
 ### Changed
 
 - Outline cold complex string decoding helpers from the minified fast parser.
