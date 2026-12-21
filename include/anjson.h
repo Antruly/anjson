@@ -5,6 +5,9 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <string.h>
+#if defined(__x86_64__) && defined(__BMI__)
+#include <immintrin.h>
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -489,8 +492,15 @@ ANJSON__INLINE uint32_t anjson__flag(anjson_val v) {
 ANJSON__INLINE anjson_val anjson__fn_val(uint64_t fn) {
     return (anjson_val)(uintptr_t)(fn | (anjson__w0(fn) & 15u));
 }
+ANJSON__INLINE uint32_t anjson__delta32(uint64_t w0) {
+#if defined(__x86_64__) && defined(__BMI__)
+    return (uint32_t)_bextr_u64(w0, 4, 32);
+#else
+    return (uint32_t)(w0 >> 4);
+#endif
+}
 ANJSON__INLINE uint64_t anjson__cont_next(uint64_t cur, uint64_t w0) {
-    return cur + (uint32_t)(w0 >> 4);
+    return cur + anjson__delta32(w0);
 }
 ANJSON__INLINE uint64_t anjson__next_obj(uint64_t cur, uint64_t w0) {
     if ((w0 & 6u) == 6u) {
@@ -671,7 +681,7 @@ ANJSON__INLINE int anjson__key_eq_bytes(const uint8_t *a, const uint8_t *b, size
 ANJSON__INLINE const uint8_t *anjson__key_ptr(uint64_t cur, uint64_t w0) {
     uint64_t delta = ((w0 & 6u) == 6u)
         ? (uint64_t)anjson__ld32((const void *)(uintptr_t)(cur + 16))
-        : (uint64_t)(uint32_t)(w0 >> 4);
+        : (uint64_t)anjson__delta32(w0);
     return (const uint8_t *)(uintptr_t)(cur + delta);
 }
 ANJSON__INLINE int anjson__long_key_eq(uint64_t h, const uint8_t *key, size_t klen) {
@@ -758,7 +768,7 @@ static __attribute__((noinline)) anjson_val anjson__arr_get_slow(
     if (idx <= 3) {
         for (size_t i = 0; i < idx; i++) {
             uint64_t w0 = anjson__ld64((const void *)(uintptr_t)child);
-            if ((w0 & 6u) == 6u) child += (uint32_t)(w0 >> 4);
+            if ((w0 & 6u) == 6u) child += anjson__delta32(w0);
             else child += 16u;
         }
         uint64_t w0 = anjson__ld64((const void *)(uintptr_t)child);
@@ -782,7 +792,7 @@ ANJSON__INLINE anjson_val anjson__arr_get_slow(
     if (idx <= 3) {
         for (size_t i = 0; i < idx; i++) {
             uint64_t w0 = anjson__ld64((const void *)(uintptr_t)child);
-            if ((w0 & 6u) == 6u) child += (uint32_t)(w0 >> 4);
+            if ((w0 & 6u) == 6u) child += anjson__delta32(w0);
             else child += 16u;
         }
         uint64_t w0 = anjson__ld64((const void *)(uintptr_t)child);
