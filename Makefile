@@ -14,11 +14,13 @@ BENCH_ANL := tests/bench/json/bench.anl \
              tests/bench/json/bench_valid_inproc.anl \
              tests/bench/corpora/bench_anl_direct.anl \
              tests/bench/corpora/anl_mem_probe.anl \
+             tests/bench/evidence/bench_evidence_anl_writer.anl \
              tests/correctness/anl_eval.anl
 
 .PHONY: all check build test parity smoke bench bench-cabi bench-corpora \
-        json-testsuite-test fuzz-json lib capi-test builder-test yyjson-compat \
-        yyjson-compat-test bench-yyjson-compat bench-json-builder clean
+        bench-evidence json-testsuite-test fuzz-json lib capi-test builder-test \
+        yyjson-compat yyjson-compat-test bench-yyjson-compat bench-json-builder \
+        fetch-corpora evidence-suites clean
 
 all: build
 
@@ -96,6 +98,16 @@ bench-yyjson-compat: yyjson-compat prepare
 	python3 tests/bench/bench_yyjson_compat.py
 bench-corpora: lib prepare
 	python3 tests/bench/bench_corpora.py
+
+fetch-corpora:
+	python3 tests/bench/fetch_corpora.py
+
+evidence-suites: lib prepare
+	python3 tests/evidence_suites.py --json-out results/suites_baseline.json
+
+bench-evidence: lib prepare
+	python3 tests/bench/bench_evidence.py --json-out results/evidence_baseline.json \
+		--csv-out results/evidence_baseline_samples.csv
 
 bench-json-builder: lib prepare
 	python3 tests/bench/bench_json_builder.py

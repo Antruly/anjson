@@ -1,0 +1,1291 @@
+{
+  "schema": 1,
+  "description": "Evidence manifest for anjson: representative third-party JSON corpora, standard corpora, generated stress fixtures (explicitly non-representative), and correctness/flags test suites. Large files are never committed; use tests/bench/fetch_corpora.py.",
+  "captured_at": "2026-12-21",
+  "corpora": [
+    {
+      "id": "twitter",
+      "file": "twitter.json",
+      "category": "standard",
+      "representative": true,
+      "bytes": 631514,
+      "sha256": "a08b769f32b95f426cbc3abafcec65c1a19d3eb544d4ddf320eae142c99efc5d",
+      "source": {
+        "repository": "miloyip/nativejson-benchmark",
+        "url": "https://raw.githubusercontent.com/miloyip/nativejson-benchmark/master/data/twitter.json",
+        "mirror_note": "canonical URL from existing standard-corpus list; local file verified"
+      },
+      "license": "MIT (miloyip/nativejson-benchmark repository)",
+      "structure": "Twitter search response: nested objects/arrays, strings with escapes and UTF-8, integers, booleans, nulls",
+      "bench": {
+        "iters": 15,
+        "warmup": 2
+      },
+      "queries": [
+        {
+          "kind": "LEN",
+          "path": ""
+        },
+        {
+          "kind": "U64",
+          "path": "statuses/0/id"
+        },
+        {
+          "kind": "STRING",
+          "path": "statuses/0/id_str"
+        },
+        {
+          "kind": "STRING",
+          "path": "statuses/0/user/screen_name"
+        },
+        {
+          "kind": "U64",
+          "path": "statuses/0/user/followers_count"
+        },
+        {
+          "kind": "BOOL",
+          "path": "statuses/0/truncated",
+          "bool_fallback": true
+        },
+        {
+          "kind": "BOOL",
+          "path": "statuses/3/user/geo_enabled"
+        },
+        {
+          "kind": "U64",
+          "path": "statuses/50/retweet_count"
+        },
+        {
+          "kind": "STRING",
+          "path": "statuses/1/text"
+        },
+        {
+          "kind": "U64",
+          "path": "search_metadata/count"
+        },
+        {
+          "kind": "F64",
+          "path": "search_metadata/completed_in"
+        },
+        {
+          "kind": "STRING",
+          "path": "search_metadata/query"
+        }
+      ]
+    },
+    {
+      "id": "citm",
+      "file": "citm_catalog.json",
+      "category": "standard",
+      "representative": true,
+      "bytes": 1727204,
+      "sha256": "a73e7a883f6ea8de113dff59702975e60119b4b58d451d518a929f31c92e2059",
+      "source": {
+        "repository": "miloyip/nativejson-benchmark",
+        "url": "https://raw.githubusercontent.com/miloyip/nativejson-benchmark/master/data/citm_catalog.json",
+        "mirror_note": "canonical URL from existing standard-corpus list; local file verified"
+      },
+      "license": "MIT (miloyip/nativejson-benchmark repository)",
+      "structure": "CITM catalog: many objects keyed by numeric strings, integer and string values, moderate nesting",
+      "bench": {
+        "iters": 8,
+        "warmup": 2
+      },
+      "queries": [
+        {
+          "kind": "LEN",
+          "path": "events"
+        },
+        {
+          "kind": "STRING",
+          "path": "events/138586341/name"
+        },
+        {
+          "kind": "U64",
+          "path": "events/138586341/id"
+        },
+        {
+          "kind": "TYPE",
+          "path": "events/138586341/description"
+        },
+        {
+          "kind": "LEN",
+          "path": "events/138586341/subTopicIds"
+        },
+        {
+          "kind": "LEN",
+          "path": "performances"
+        },
+        {
+          "kind": "I64",
+          "path": "performances/0/eventId"
+        },
+        {
+          "kind": "I64",
+          "path": "performances/0/start"
+        },
+        {
+          "kind": "STRING",
+          "path": "performances/0/venueCode"
+        },
+        {
+          "kind": "U64",
+          "path": "performances/0/prices/0/amount"
+        },
+        {
+          "kind": "STRING",
+          "path": "areaNames/205705993"
+        },
+        {
+          "kind": "STRING",
+          "path": "venueNames/PLEYEL_PLEYEL"
+        }
+      ]
+    },
+    {
+      "id": "canada",
+      "file": "canada.json",
+      "category": "standard",
+      "representative": true,
+      "bytes": 2251051,
+      "sha256": "f83b3b354030d5dd58740c68ac4fecef64cb730a0d12a90362a7f23077f50d78",
+      "source": {
+        "repository": "miloyip/nativejson-benchmark",
+        "url": "https://raw.githubusercontent.com/miloyip/nativejson-benchmark/master/data/canada.json",
+        "mirror_note": "canonical URL from existing standard-corpus list; local file verified"
+      },
+      "license": "MIT (miloyip/nativejson-benchmark repository)",
+      "structure": "Canada GeoJSON: large coordinate arrays dominated by floating-point numbers",
+      "bench": {
+        "iters": 5,
+        "warmup": 2
+      },
+      "queries": [
+        {
+          "kind": "STRING",
+          "path": "type"
+        },
+        {
+          "kind": "LEN",
+          "path": "features"
+        },
+        {
+          "kind": "STRING",
+          "path": "features/0/type"
+        },
+        {
+          "kind": "STRING",
+          "path": "features/0/properties/name"
+        },
+        {
+          "kind": "STRING",
+          "path": "features/0/geometry/type"
+        },
+        {
+          "kind": "LEN",
+          "path": "features/0/geometry/coordinates"
+        },
+        {
+          "kind": "LEN",
+          "path": "features/0/geometry/coordinates/0"
+        },
+        {
+          "kind": "F64",
+          "path": "features/0/geometry/coordinates/0/0/0"
+        },
+        {
+          "kind": "F64",
+          "path": "features/0/geometry/coordinates/0/0/1"
+        },
+        {
+          "kind": "F64",
+          "path": "features/0/geometry/coordinates/0/1/0"
+        },
+        {
+          "kind": "F64",
+          "path": "features/0/geometry/coordinates/100/0/0"
+        },
+        {
+          "kind": "F64",
+          "path": "features/0/geometry/coordinates/479/0/1"
+        }
+      ]
+    },
+    {
+      "id": "github_openapi",
+      "file": "evidence/github_rest_api_openapi.json",
+      "category": "representative",
+      "representative": true,
+      "bytes": 14693882,
+      "sha256": "fe93cb8907323625ff0f37aae21f06d48517751fa001a9a551e4839e9868cfc9",
+      "source": {
+        "repository": "github/rest-api-description",
+        "commit": "d839062202969f0d38fbf465c8bf96ce4dfb4ae7",
+        "original_url": "https://raw.githubusercontent.com/github/rest-api-description/d839062202969f0d38fbf465c8bf96ce4dfb4ae7/descriptions/api.github.com/api.github.com.json",
+        "download_url": "https://cdn.jsdelivr.net/gh/github/rest-api-description@d839062202969f0d38fbf465c8bf96ce4dfb4ae7/descriptions/api.github.com/api.github.com.json",
+        "mirror_note": "raw.githubusercontent.com stalled at ~1 KB/s in this environment; jsDelivr mirror of the same pinned commit was used and SHA-256 verified",
+        "captured_at": "2026-12-21"
+      },
+      "license": "MIT (github/rest-api-description LICENSE.md)",
+      "structure": "GitHub REST API OpenAPI 3.0 JSON: large nested schema/paths object with mixed strings, integers, reals, booleans, nulls and escaped text",
+      "bench": {
+        "iters": 1,
+        "warmup": 1
+      },
+      "queries": [
+        {
+          "kind": "LEN",
+          "path": ""
+        },
+        {
+          "kind": "TYPE",
+          "path": ""
+        },
+        {
+          "kind": "STRING",
+          "path": "openapi"
+        },
+        {
+          "kind": "STRING",
+          "path": "info/title"
+        },
+        {
+          "kind": "STRING",
+          "path": "info/version"
+        },
+        {
+          "kind": "STRING",
+          "path": "info/license/name"
+        },
+        {
+          "kind": "LEN",
+          "path": "tags"
+        },
+        {
+          "kind": "STRING",
+          "path": "tags/0/name"
+        },
+        {
+          "kind": "STRING",
+          "path": "tags/47/name"
+        },
+        {
+          "kind": "STRING",
+          "path": "servers/0/url"
+        },
+        {
+          "kind": "U64",
+          "path": "components/headers/x-rate-limit-limit/example"
+        },
+        {
+          "kind": "F64",
+          "path": "components/examples/hook-delivery/value/duration"
+        },
+        {
+          "kind": "BOOL",
+          "path": "components/schemas/cvss-severities/nullable"
+        },
+        {
+          "kind": "LEN",
+          "path": "components/schemas"
+        },
+        {
+          "kind": "U64",
+          "path": "missing/x"
+        }
+      ]
+    },
+    {
+      "id": "npm_react",
+      "file": "evidence/npm_react_packument.json",
+      "category": "representative",
+      "representative": true,
+      "bytes": 7233304,
+      "sha256": "16f6a82c7429d7033bbe5d1d7899b4a151aab106e56216c812be903a9ff7ceff",
+      "source": {
+        "url": "https://registry.npmjs.org/react",
+        "etag": "\"a5ea170efa11cc8136fe6a5e0e434267\"",
+        "last_modified": "Fri, 18 Dec 2026 16:21:17 GMT",
+        "captured_at": "2026-12-21",
+        "note": "mutable registry endpoint; SHA-256 pins this capture date/content"
+      },
+      "license": "MIT (react package license metadata; npm registry public packument)",
+      "structure": "npm registry packument for react: package version map with nested metadata, arrays, booleans, strings and integers",
+      "bench": {
+        "iters": 2,
+        "warmup": 1
+      },
+      "queries": [
+        {
+          "kind": "LEN",
+          "path": ""
+        },
+        {
+          "kind": "TYPE",
+          "path": ""
+        },
+        {
+          "kind": "STRING",
+          "path": "name"
+        },
+        {
+          "kind": "STRING",
+          "path": "_rev"
+        },
+        {
+          "kind": "STRING",
+          "path": "dist-tags/latest"
+        },
+        {
+          "kind": "STRING",
+          "path": "license"
+        },
+        {
+          "kind": "LEN",
+          "path": "versions"
+        },
+        {
+          "kind": "LEN",
+          "path": "time"
+        },
+        {
+          "kind": "STRING",
+          "path": "versions/0.0.1/name"
+        },
+        {
+          "kind": "STRING",
+          "path": "versions/0.0.1/maintainers/0/name"
+        },
+        {
+          "kind": "LEN",
+          "path": "versions/0.0.1/maintainers"
+        },
+        {
+          "kind": "U64",
+          "path": "versions/0.0.0-experimental-ad68f00c-20261219/dist/unpackedSize"
+        },
+        {
+          "kind": "BOOL",
+          "path": "users/asa"
+        },
+        {
+          "kind": "STRING",
+          "path": "missing/x"
+        }
+      ]
+    },
+    {
+      "id": "npm_typescript",
+      "file": "evidence/npm_typescript_packument.json",
+      "category": "representative",
+      "representative": true,
+      "bytes": 16080931,
+      "sha256": "cb11eef4a4f6339e77dc6c271f40a74b3aa577f2d0b3bc88ed2bab20d0cc084e",
+      "source": {
+        "url": "https://registry.npmjs.org/typescript",
+        "etag": "\"60c218a54b2c3663c85438b2b001e0ed\"",
+        "last_modified": "Thu, 17 Dec 2026 21:07:15 GMT",
+        "captured_at": "2026-12-21",
+        "note": "mutable registry endpoint; SHA-256 pins this capture date/content"
+      },
+      "license": "Apache-2.0 (typescript package license metadata; npm registry public packument)",
+      "structure": "npm registry packument for typescript: 3,918 version entries, package metadata, keywords arrays, user boolean map",
+      "bench": {
+        "iters": 1,
+        "warmup": 1
+      },
+      "queries": [
+        {
+          "kind": "LEN",
+          "path": ""
+        },
+        {
+          "kind": "TYPE",
+          "path": ""
+        },
+        {
+          "kind": "STRING",
+          "path": "name"
+        },
+        {
+          "kind": "STRING",
+          "path": "_rev"
+        },
+        {
+          "kind": "STRING",
+          "path": "dist-tags/latest"
+        },
+        {
+          "kind": "STRING",
+          "path": "license"
+        },
+        {
+          "kind": "LEN",
+          "path": "versions"
+        },
+        {
+          "kind": "LEN",
+          "path": "time"
+        },
+        {
+          "kind": "STRING",
+          "path": "versions/0.8.0/name"
+        },
+        {
+          "kind": "LEN",
+          "path": "versions/0.8.0/keywords"
+        },
+        {
+          "kind": "STRING",
+          "path": "versions/0.8.0/keywords/0"
+        },
+        {
+          "kind": "STRING",
+          "path": "versions/0.8.0/author/name"
+        },
+        {
+          "kind": "U64",
+          "path": "versions/7.1.2/dist/unpackedSize"
+        },
+        {
+          "kind": "BOOL",
+          "path": "users/azz"
+        },
+        {
+          "kind": "STRING",
+          "path": "missing/x"
+        }
+      ]
+    },
+    {
+      "id": "npm_webpack",
+      "file": "evidence/npm_webpack_packument.json",
+      "category": "representative",
+      "representative": true,
+      "bytes": 5298625,
+      "sha256": "e1d99351c2665dc566ceda641b1a26894a0804eabd5884e109804fbeb997a715",
+      "source": {
+        "url": "https://registry.npmjs.org/webpack",
+        "etag": "\"512c74bf2978a1786615a0a638ddae5b\"",
+        "last_modified": "Fri, 18 Dec 2026 17:50:46 GMT",
+        "captured_at": "2026-12-21",
+        "note": "mutable registry endpoint; SHA-256 pins this capture date/content"
+      },
+      "license": "MIT (webpack package license metadata; npm registry public packument)",
+      "structure": "npm registry packument for webpack: version map, maintainers arrays, dependency objects, integer sizes and booleans",
+      "bench": {
+        "iters": 2,
+        "warmup": 1
+      },
+      "queries": [
+        {
+          "kind": "LEN",
+          "path": ""
+        },
+        {
+          "kind": "TYPE",
+          "path": ""
+        },
+        {
+          "kind": "STRING",
+          "path": "name"
+        },
+        {
+          "kind": "STRING",
+          "path": "_rev"
+        },
+        {
+          "kind": "STRING",
+          "path": "dist-tags/webpack-4"
+        },
+        {
+          "kind": "LEN",
+          "path": "versions"
+        },
+        {
+          "kind": "LEN",
+          "path": "time"
+        },
+        {
+          "kind": "STRING",
+          "path": "versions/0.1.0/name"
+        },
+        {
+          "kind": "STRING",
+          "path": "versions/0.1.0/maintainers/0/name"
+        },
+        {
+          "kind": "STRING",
+          "path": "versions/0.1.0/author/name"
+        },
+        {
+          "kind": "U64",
+          "path": "versions/5.114.1/dist/unpackedSize"
+        },
+        {
+          "kind": "BOOL",
+          "path": "users/6174"
+        },
+        {
+          "kind": "STRING",
+          "path": "homepage"
+        },
+        {
+          "kind": "STRING",
+          "path": "missing/x"
+        }
+      ]
+    },
+    {
+      "id": "npm_cli_package_lock",
+      "file": "evidence/npm_cli_package_lock.json",
+      "category": "representative",
+      "representative": true,
+      "bytes": 428621,
+      "sha256": "87171b3c43a73fe677dc275b0ed08b07726a038bc17f9dcced7e0e39473c8af7",
+      "source": {
+        "repository": "npm/cli",
+        "commit": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+        "original_url": "https://raw.githubusercontent.com/npm/cli/7acc37758c66bd6c7fb04d80e21b61c2e886a71a/package-lock.json",
+        "download_url": "https://api.github.com/repos/npm/cli/contents/package-lock.json?ref=7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+        "mirror_note": "raw.githubusercontent.com stalled; jsDelivr returned a repository package-size limit error; GitHub contents API raw media type was used for the pinned commit",
+        "captured_at": "2026-12-21"
+      },
+      "license": "Artistic-2.0 (npm/cli LICENSE)",
+      "structure": "npm/cli package-lock.json (lockfileVersion 3): flat packages map keyed by install paths, root metadata, booleans and integer version",
+      "bench": {
+        "iters": 10,
+        "warmup": 2
+      },
+      "queries": [
+        {
+          "kind": "LEN",
+          "path": ""
+        },
+        {
+          "kind": "TYPE",
+          "path": ""
+        },
+        {
+          "kind": "STRING",
+          "path": "name"
+        },
+        {
+          "kind": "STRING",
+          "path": "version"
+        },
+        {
+          "kind": "I64",
+          "path": "lockfileVersion"
+        },
+        {
+          "kind": "BOOL",
+          "path": "requires"
+        },
+        {
+          "kind": "LEN",
+          "path": "packages"
+        },
+        {
+          "kind": "STRING",
+          "path": "packages/docs/name"
+        },
+        {
+          "kind": "STRING",
+          "path": "packages/docs/version"
+        },
+        {
+          "kind": "STRING",
+          "path": "packages/docs/license"
+        },
+        {
+          "kind": "STRING",
+          "path": "packages/docs/devDependencies/front-matter"
+        },
+        {
+          "kind": "STRING",
+          "path": "packages/docs/engines/node"
+        },
+        {
+          "kind": "LEN",
+          "path": "packages/docs/devDependencies"
+        },
+        {
+          "kind": "F64",
+          "path": "missing/real"
+        },
+        {
+          "kind": "STRING",
+          "path": "missing/x"
+        }
+      ]
+    },
+    {
+      "id": "geojson_geo_countries",
+      "file": "evidence/geojson_geo_countries.json",
+      "category": "representative",
+      "representative": true,
+      "bytes": 14643641,
+      "sha256": "392a03db8aa3ba82c105852655620129b11182b95dfc34ef046827ea7d0e5b8c",
+      "source": {
+        "repository": "datasets/geo-countries",
+        "commit": "393022911bdf58ce60a6a7869d9012766b6b6d66",
+        "original_url": "https://raw.githubusercontent.com/datasets/geo-countries/393022911bdf58ce60a6a7869d9012766b6b6d66/data/countries.geojson",
+        "download_url": "https://cdn.jsdelivr.net/gh/datasets/geo-countries@393022911bdf58ce60a6a7869d9012766b6b6d66/data/countries.geojson",
+        "mirror_note": "jsDelivr mirror of pinned commit used; first full download attempt timed out and was re-fetched completely before hashing",
+        "captured_at": "2026-12-21"
+      },
+      "license": "MIT (datasets/geo-countries repository data package); source polygons from Natural Earth public domain",
+      "structure": "GeoJSON FeatureCollection of 258 country polygons from Natural Earth: deep coordinate arrays dominated by floating-point numbers",
+      "bench": {
+        "iters": 1,
+        "warmup": 1
+      },
+      "queries": [
+        {
+          "kind": "LEN",
+          "path": ""
+        },
+        {
+          "kind": "TYPE",
+          "path": ""
+        },
+        {
+          "kind": "STRING",
+          "path": "type"
+        },
+        {
+          "kind": "STRING",
+          "path": "name"
+        },
+        {
+          "kind": "STRING",
+          "path": "crs/properties/name"
+        },
+        {
+          "kind": "LEN",
+          "path": "features"
+        },
+        {
+          "kind": "STRING",
+          "path": "features/0/type"
+        },
+        {
+          "kind": "STRING",
+          "path": "features/0/properties/name"
+        },
+        {
+          "kind": "STRING",
+          "path": "features/0/properties/ISO3166-1-Alpha-3"
+        },
+        {
+          "kind": "STRING",
+          "path": "features/0/geometry/type"
+        },
+        {
+          "kind": "LEN",
+          "path": "features/0/geometry/coordinates"
+        },
+        {
+          "kind": "F64",
+          "path": "features/129/geometry/coordinates/0/0/0"
+        },
+        {
+          "kind": "F64",
+          "path": "features/129/geometry/coordinates/0/0/1"
+        },
+        {
+          "kind": "BOOL",
+          "path": "missing/x",
+          "bool_fallback": true
+        }
+      ]
+    },
+    {
+      "id": "natural_earth_places",
+      "file": "evidence/natural_earth_50m_populated_places.geojson",
+      "category": "representative",
+      "representative": true,
+      "bytes": 3350885,
+      "sha256": "da4662b7bbfeb897d02f228c5839131dce27acff5717630f91ccff4f67828ee7",
+      "source": {
+        "repository": "nvkelso/natural-earth-vector",
+        "commit": "ca96624a56bd078437bca8184e78163e5039ad19",
+        "original_url": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_50m_populated_places.geojson",
+        "download_url": "https://cdn.jsdelivr.net/gh/nvkelso/natural-earth-vector@ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_50m_populated_places.geojson",
+        "mirror_note": "jsDelivr mirror of pinned commit used",
+        "captured_at": "2026-12-21"
+      },
+      "license": "Public domain (Natural Earth; nvkelso/natural-earth-vector README; upstream SPDX metadata not asserted)",
+      "structure": "Natural Earth 1:50m populated places GeoJSON: 1,251 features with wide property objects (strings, integers, nulls, reals) and point coordinates",
+      "bench": {
+        "iters": 3,
+        "warmup": 1
+      },
+      "queries": [
+        {
+          "kind": "LEN",
+          "path": ""
+        },
+        {
+          "kind": "TYPE",
+          "path": ""
+        },
+        {
+          "kind": "STRING",
+          "path": "type"
+        },
+        {
+          "kind": "STRING",
+          "path": "name"
+        },
+        {
+          "kind": "F64",
+          "path": "bbox/0"
+        },
+        {
+          "kind": "LEN",
+          "path": "features"
+        },
+        {
+          "kind": "STRING",
+          "path": "features/0/properties/NAME"
+        },
+        {
+          "kind": "I64",
+          "path": "features/0/properties/SCALERANK"
+        },
+        {
+          "kind": "STRING",
+          "path": "features/0/properties/FEATURECLA"
+        },
+        {
+          "kind": "STRING",
+          "path": "features/0/geometry/type"
+        },
+        {
+          "kind": "F64",
+          "path": "features/0/geometry/coordinates/0"
+        },
+        {
+          "kind": "STRING",
+          "path": "features/1250/properties/NAME"
+        },
+        {
+          "kind": "U64",
+          "path": "missing/x"
+        }
+      ]
+    },
+    {
+      "id": "vega_flights",
+      "file": "evidence/vega_flights_10k.json",
+      "category": "representative",
+      "representative": true,
+      "bytes": 892400,
+      "sha256": "27d210ac12331b65934961f0448515f20a9479524da85382bc7bef7469b4ae4e",
+      "source": {
+        "repository": "vega/vega-datasets",
+        "commit": "26a83be04c055de257b9807d189a8ee409a14935",
+        "original_url": "https://raw.githubusercontent.com/vega/vega-datasets/26a83be04c055de257b9807d189a8ee409a14935/data/flights-10k.json",
+        "download_url": "https://cdn.jsdelivr.net/gh/vega/vega-datasets@26a83be04c055de257b9807d189a8ee409a14935/data/flights-10k.json",
+        "mirror_note": "jsDelivr mirror of pinned commit used",
+        "captured_at": "2026-12-21"
+      },
+      "license": "Other-open / U.S. DOT-BTS data (vega-datasets datapackage: license terms not explicitly specified)",
+      "structure": "Vega flights-10k dataset: top-level array of 10,000 flat objects with date/origin/destination strings and signed/unsigned integers",
+      "bench": {
+        "iters": 10,
+        "warmup": 2
+      },
+      "queries": [
+        {
+          "kind": "LEN",
+          "path": ""
+        },
+        {
+          "kind": "TYPE",
+          "path": ""
+        },
+        {
+          "kind": "LEN",
+          "path": "0"
+        },
+        {
+          "kind": "STRING",
+          "path": "0/date"
+        },
+        {
+          "kind": "I64",
+          "path": "0/delay"
+        },
+        {
+          "kind": "U64",
+          "path": "0/distance"
+        },
+        {
+          "kind": "STRING",
+          "path": "0/origin"
+        },
+        {
+          "kind": "STRING",
+          "path": "0/destination"
+        },
+        {
+          "kind": "I64",
+          "path": "9999/delay"
+        },
+        {
+          "kind": "STRING",
+          "path": "9999/date"
+        },
+        {
+          "kind": "STRING",
+          "path": "5000/origin"
+        },
+        {
+          "kind": "STRING",
+          "path": "5000/destination"
+        },
+        {
+          "kind": "BOOL",
+          "path": "missing/x",
+          "bool_fallback": true
+        }
+      ]
+    },
+    {
+      "id": "gemoji_emoji",
+      "file": "evidence/gemoji_emoji.json",
+      "category": "representative",
+      "representative": true,
+      "bytes": 413367,
+      "sha256": "b174ae2aeb321b52f64adb9ff412f966a7f338839d780784dd15dcad702c2dd6",
+      "source": {
+        "repository": "github/gemoji",
+        "commit": "fadaeaf1f1a9be82b321316a6c5502e43138b2f6",
+        "original_url": "https://raw.githubusercontent.com/github/gemoji/fadaeaf1f1a9be82b321316a6c5502e43138b2f6/db/emoji.json",
+        "download_url": "https://cdn.jsdelivr.net/gh/github/gemoji@fadaeaf1f1a9be82b321316a6c5502e43138b2f6/db/emoji.json",
+        "mirror_note": "jsDelivr mirror of pinned commit used",
+        "captured_at": "2026-12-21"
+      },
+      "license": "MIT (github/gemoji LICENSE)",
+      "structure": "GitHub gemoji database: top-level array of 1,870 emoji records with UTF-8/emoji strings, aliases/tags arrays and version strings",
+      "bench": {
+        "iters": 10,
+        "warmup": 2
+      },
+      "queries": [
+        {
+          "kind": "LEN",
+          "path": ""
+        },
+        {
+          "kind": "TYPE",
+          "path": ""
+        },
+        {
+          "kind": "LEN",
+          "path": "0"
+        },
+        {
+          "kind": "STRING",
+          "path": "0/emoji"
+        },
+        {
+          "kind": "STRING",
+          "path": "0/description"
+        },
+        {
+          "kind": "STRING",
+          "path": "0/category"
+        },
+        {
+          "kind": "LEN",
+          "path": "0/aliases"
+        },
+        {
+          "kind": "STRING",
+          "path": "0/aliases/0"
+        },
+        {
+          "kind": "LEN",
+          "path": "0/tags"
+        },
+        {
+          "kind": "STRING",
+          "path": "0/tags/0"
+        },
+        {
+          "kind": "STRING",
+          "path": "0/unicode_version"
+        },
+        {
+          "kind": "STRING",
+          "path": "1869/emoji"
+        },
+        {
+          "kind": "STRING",
+          "path": "1869/description"
+        },
+        {
+          "kind": "BOOL",
+          "path": "missing/x",
+          "bool_fallback": true
+        }
+      ]
+    },
+    {
+      "id": "34k",
+      "file": null,
+      "generator": "bench_dom_parity.make_doc_34k",
+      "category": "stress",
+      "representative": false,
+      "bytes": 34297,
+      "sha256": "fff3091dce65dea78a4baae23209df1e6269c719fd0eb0520396c1ee7e0faecb",
+      "source": {
+        "note": "deterministic generated mixed fixture from tests/bench/bench_dom_parity.py; retained only as a reference/stress row, not representative third-party data"
+      },
+      "license": "n/a (generated test fixture)",
+      "structure": "synthetic nested document with 250 items; stress/reference only",
+      "bench": {
+        "iters": 200,
+        "warmup": 20
+      },
+      "queries": [
+        {
+          "kind": "LEN",
+          "path": "items"
+        },
+        {
+          "kind": "U64",
+          "path": "items/123/id"
+        },
+        {
+          "kind": "STRING",
+          "path": "items/7/name"
+        },
+        {
+          "kind": "BOOL",
+          "path": "items/12/active",
+          "bool_fallback": true
+        },
+        {
+          "kind": "F64",
+          "path": "items/42/score"
+        },
+        {
+          "kind": "BOOL",
+          "path": "items/5/meta/ok"
+        },
+        {
+          "kind": "U64",
+          "path": "items/100/meta/x"
+        },
+        {
+          "kind": "LEN",
+          "path": "items/5/tags"
+        },
+        {
+          "kind": "U64",
+          "path": "count"
+        },
+        {
+          "kind": "STRING",
+          "path": "items/249/meta/note"
+        },
+        {
+          "kind": "BOOL",
+          "path": "ok"
+        },
+        {
+          "kind": "STRING",
+          "path": "items/0/name"
+        }
+      ]
+    },
+    {
+      "id": "5m",
+      "file": null,
+      "generator": "bench_dom_parity.make_doc_5mb",
+      "category": "stress",
+      "representative": false,
+      "bytes": 5000000,
+      "sha256": "b95f030a4bfd863447bb811d02f01d6761b571b6d8d01521df8221f021daed54",
+      "source": {
+        "note": "deterministic generated 5 MB mixed long-string/array/number fixture from tests/bench/bench_dom_parity.py; retained only as a reference/stress row, not representative third-party data"
+      },
+      "license": "n/a (generated test fixture)",
+      "structure": "synthetic 5 MB mixed fixture; stress/reference only",
+      "bench": {
+        "iters": 5,
+        "warmup": 2
+      },
+      "queries": [
+        {
+          "kind": "LEN",
+          "path": "items"
+        },
+        {
+          "kind": "U64",
+          "path": "items/123/id"
+        },
+        {
+          "kind": "STRING",
+          "path": "items/7/name"
+        },
+        {
+          "kind": "BOOL",
+          "path": "items/12/active",
+          "bool_fallback": true
+        },
+        {
+          "kind": "F64",
+          "path": "items/42/score"
+        },
+        {
+          "kind": "BOOL",
+          "path": "items/5/meta/ok"
+        },
+        {
+          "kind": "U64",
+          "path": "items/100/meta/x"
+        },
+        {
+          "kind": "LEN",
+          "path": "items/5/tags"
+        },
+        {
+          "kind": "U64",
+          "path": "count"
+        },
+        {
+          "kind": "STRING",
+          "path": "items/249/meta/note"
+        },
+        {
+          "kind": "LEN",
+          "path": "chunks"
+        },
+        {
+          "kind": "STRING",
+          "path": "chunks/0"
+        }
+      ]
+    }
+  ],
+  "test_suites": [
+    {
+      "id": "json_testsuite",
+      "kind": "parsing",
+      "path": "JSONTestSuite-master/test_parsing",
+      "upstream": "https://github.com/nst/JSONTestSuite",
+      "commit": "1ef36fa01286573e846ac449e8683f8833c5b26a",
+      "license": "MIT",
+      "file_count": 318,
+      "bytes": 354024,
+      "aggregate_sha256": "44ab5ae6bd7e6edd2f3d1e2b38ab415a309dddf36fab9aa7f6c0e5ec54bfbd3e",
+      "categories": {
+        "y": 95,
+        "n": 188,
+        "i": 35
+      },
+      "fetch": {
+        "method": "archive",
+        "url": "https://codeload.github.com/nst/JSONTestSuite/tar.gz/1ef36fa01286573e846ac449e8683f8833c5b26a",
+        "archive_sha256": null,
+        "extract_paths": [
+          "test_parsing"
+        ],
+        "target_root": "JSONTestSuite-master",
+        "note": "existing local archive/directory present and verified; if missing, archive extraction is verified by file count and aggregate SHA-256"
+      },
+      "notes": "BOM-free JSONTestSuite test_parsing corpus; y expected valid, n expected invalid, i implementation-defined"
+    },
+    {
+      "id": "json5_tests",
+      "kind": "json5",
+      "path": "evidence-suites/json5-tests",
+      "upstream": "https://github.com/json5/json5-tests",
+      "commit": "ceb24d4080137d70833f86c25659c1331b80a387",
+      "license": "MIT",
+      "file_count": 126,
+      "bytes": 10275,
+      "aggregate_sha256": "f8b6c37f908f41b301cf3b081d4479be7abb6800b81b6958e302432fcd1a3680",
+      "categories": {
+        "json": 26,
+        "json5": 57,
+        "txt": 25,
+        "js": 6,
+        "errorSpec": 8,
+        "md": 2,
+        "other": 2
+      },
+      "fetch": {
+        "method": "archive",
+        "url": "https://codeload.github.com/json5/json5-tests/tar.gz/ceb24d4080137d70833f86c25659c1331b80a387",
+        "archive_sha256": "30d041035ce29dc4f01d1836b7885c89689fc1bdee4c384bc2bc113c737c0a28",
+        "extract_paths": [],
+        "target_root": ""
+      },
+      "notes": "JSON5 official test suite; used as a special/extension corpus for strict-mode audit and future extension-flag testing (anjson has no JSON5 flags)"
+    },
+    {
+      "id": "json_test_data",
+      "kind": "selected",
+      "path": "evidence-suites/json_test_data",
+      "upstream": "https://github.com/nlohmann/json_test_data",
+      "commit": "a015e5be2d5dfffcf98d00d9df39c9285efc7887",
+      "license": "mixed: BLNS MIT; JSON Patch tests Apache-2.0; json.org examples from json.org; regression/nativejson MIT",
+      "file_count": 11,
+      "bytes": 52999,
+      "aggregate_sha256": "da6c8bbfa4d4bb416719a6d95fc7d3d3816602f0cbde38f07849a26969e99af6",
+      "files": [
+        {
+          "path": "big-list-of-naughty-strings/LICENSE",
+          "bytes": 1077,
+          "sha256": "b62d4b4f54d088b5555a0438744d61c1b03c74184db73901e7c79fa7dd144980",
+          "url": "https://cdn.jsdelivr.net/gh/nlohmann/json_test_data@a015e5be2d5dfffcf98d00d9df39c9285efc7887/big-list-of-naughty-strings/LICENSE",
+          "fallback_url": "https://raw.githubusercontent.com/nlohmann/json_test_data/a015e5be2d5dfffcf98d00d9df39c9285efc7887/big-list-of-naughty-strings/LICENSE"
+        },
+        {
+          "path": "big-list-of-naughty-strings/blns.json",
+          "bytes": 25494,
+          "sha256": "6ea2e2a76f7ba084b93bbb43479e44dd22fdaa1c403502e868c081408c5e5f66",
+          "url": "https://cdn.jsdelivr.net/gh/nlohmann/json_test_data@a015e5be2d5dfffcf98d00d9df39c9285efc7887/big-list-of-naughty-strings/blns.json",
+          "fallback_url": "https://raw.githubusercontent.com/nlohmann/json_test_data/a015e5be2d5dfffcf98d00d9df39c9285efc7887/big-list-of-naughty-strings/blns.json"
+        },
+        {
+          "path": "json-patch-tests/spec_tests.json",
+          "bytes": 4031,
+          "sha256": "a26b050292207033e5cccc5d6102b7bd6f8add7db0d0680e5d46a7ecf40a8c7b",
+          "url": "https://cdn.jsdelivr.net/gh/nlohmann/json_test_data@a015e5be2d5dfffcf98d00d9df39c9285efc7887/json-patch-tests/spec_tests.json",
+          "fallback_url": "https://raw.githubusercontent.com/nlohmann/json_test_data/a015e5be2d5dfffcf98d00d9df39c9285efc7887/json-patch-tests/spec_tests.json"
+        },
+        {
+          "path": "json-patch-tests/tests.json",
+          "bytes": 16302,
+          "sha256": "76e630779fbf544b13caf573daf9f4a10b06f142ca361eae0139383d713e258c",
+          "url": "https://cdn.jsdelivr.net/gh/nlohmann/json_test_data@a015e5be2d5dfffcf98d00d9df39c9285efc7887/json-patch-tests/tests.json",
+          "fallback_url": "https://raw.githubusercontent.com/nlohmann/json_test_data/a015e5be2d5dfffcf98d00d9df39c9285efc7887/json-patch-tests/tests.json"
+        },
+        {
+          "path": "json.org/1.json",
+          "bytes": 583,
+          "sha256": "b03c70f84fecd61f88de1d480a6b151157db38d1459d79fcb08046189946e6ae",
+          "url": "https://cdn.jsdelivr.net/gh/nlohmann/json_test_data@a015e5be2d5dfffcf98d00d9df39c9285efc7887/json.org/1.json",
+          "fallback_url": "https://raw.githubusercontent.com/nlohmann/json_test_data/a015e5be2d5dfffcf98d00d9df39c9285efc7887/json.org/1.json"
+        },
+        {
+          "path": "json.org/2.json",
+          "bytes": 242,
+          "sha256": "bcf0193107b78a8835fe4bbbee161caa6d803d709cff043f2a1191a49d117c7b",
+          "url": "https://cdn.jsdelivr.net/gh/nlohmann/json_test_data@a015e5be2d5dfffcf98d00d9df39c9285efc7887/json.org/2.json",
+          "fallback_url": "https://raw.githubusercontent.com/nlohmann/json_test_data/a015e5be2d5dfffcf98d00d9df39c9285efc7887/json.org/2.json"
+        },
+        {
+          "path": "json.org/3.json",
+          "bytes": 604,
+          "sha256": "3e1c61bf41db079a61c1e6ab02bb9b0e4391bee0c3d37171b0ff33062b7bbb14",
+          "url": "https://cdn.jsdelivr.net/gh/nlohmann/json_test_data@a015e5be2d5dfffcf98d00d9df39c9285efc7887/json.org/3.json",
+          "fallback_url": "https://raw.githubusercontent.com/nlohmann/json_test_data/a015e5be2d5dfffcf98d00d9df39c9285efc7887/json.org/3.json"
+        },
+        {
+          "path": "json.org/4.json",
+          "bytes": 3467,
+          "sha256": "a544d810cdc6b2ac744ff936c61ea9867de9769ba92df0a3638e8df50f2f8158",
+          "url": "https://cdn.jsdelivr.net/gh/nlohmann/json_test_data@a015e5be2d5dfffcf98d00d9df39c9285efc7887/json.org/4.json",
+          "fallback_url": "https://raw.githubusercontent.com/nlohmann/json_test_data/a015e5be2d5dfffcf98d00d9df39c9285efc7887/json.org/4.json"
+        },
+        {
+          "path": "json.org/5.json",
+          "bytes": 872,
+          "sha256": "ca990bbe9072b74a586d35691094a752e1327f3f322367acde3f3c9775ffb17e",
+          "url": "https://cdn.jsdelivr.net/gh/nlohmann/json_test_data@a015e5be2d5dfffcf98d00d9df39c9285efc7887/json.org/5.json",
+          "fallback_url": "https://raw.githubusercontent.com/nlohmann/json_test_data/a015e5be2d5dfffcf98d00d9df39c9285efc7887/json.org/5.json"
+        },
+        {
+          "path": "regression/broken_file.json",
+          "bytes": 163,
+          "sha256": "e2cd855af1788dcba661cb6df96557f93b9bfe6a5cb3808a42bbc42de02c5064",
+          "url": "https://cdn.jsdelivr.net/gh/nlohmann/json_test_data@a015e5be2d5dfffcf98d00d9df39c9285efc7887/regression/broken_file.json",
+          "fallback_url": "https://raw.githubusercontent.com/nlohmann/json_test_data/a015e5be2d5dfffcf98d00d9df39c9285efc7887/regression/broken_file.json"
+        },
+        {
+          "path": "regression/working_file.json",
+          "bytes": 164,
+          "sha256": "a440efcba8635bcee8d3ec83c69c3a96bd6b3dc5ca93dd597dd1a720b367be14",
+          "url": "https://cdn.jsdelivr.net/gh/nlohmann/json_test_data@a015e5be2d5dfffcf98d00d9df39c9285efc7887/regression/working_file.json",
+          "fallback_url": "https://raw.githubusercontent.com/nlohmann/json_test_data/a015e5be2d5dfffcf98d00d9df39c9285efc7887/regression/working_file.json"
+        }
+      ],
+      "fetch": {
+        "method": "files",
+        "note": "selected files downloaded individually from pinned commit via jsDelivr (raw GitHub fallback); full repository is ~285 MB and is not fetched"
+      },
+      "notes": "jeopardy/jeopardy.json (55.5 MB) was not selected: jsDelivr rejected it (>20 MB file limit) and the full file is unnecessary for boundary coverage"
+    },
+    {
+      "id": "yyjson_tests",
+      "kind": "engine_tests",
+      "path": "evidence-suites/yyjson-tests",
+      "upstream": "https://github.com/ibireme/yyjson",
+      "commit": "a0d5523e903bbc7d7c787bd7efb5e7140c037136",
+      "license": "MIT",
+      "file_count": 675,
+      "bytes": 2783998,
+      "aggregate_sha256": "ca7cc1364526ac7f52d40886097c2674e7049abd2be5af801d461c8ebffeffac",
+      "categories": {
+        "test_checker": 36,
+        "test_encoding": 10,
+        "test_parsing": 319,
+        "test_roundtrip": 48,
+        "test_transform": 22,
+        "test_yyjson": 212,
+        "fuzz_files": 4,
+        "num_other": 24
+      },
+      "fetch": {
+        "method": "archive",
+        "url": "https://codeload.github.com/ibireme/yyjson/tar.gz/a0d5523e903bbc7d7c787bd7efb5e7140c037136",
+        "archive_sha256": "58cf213508312939dcc7bb716c5698eac558e35d0dd5d4926e50528945af1f47",
+        "extract_paths": [
+          "test/data",
+          "fuzz"
+        ],
+        "target_root": ""
+      },
+      "notes": "yyjson repository test/data (JSONTestSuite copy, JSONChecker, encoding, roundtrip, transform, yyjson extension cases, number files) and fuzz sources; used for correctness/flag coverage only"
+    },
+    {
+      "id": "jsonchecker",
+      "kind": "checker",
+      "path": "evidence-suites/yyjson-tests/test/data/json/test_checker",
+      "upstream": "http://www.json.org/JSON_checker/ (mirrored in https://github.com/ibireme/yyjson test/data/json/test_checker)",
+      "commit": "a0d5523e903bbc7d7c787bd7efb5e7140c037136",
+      "license": "JSON.org JSON_checker public test files (as redistributed by yyjson, MIT repository)",
+      "file_count": 36,
+      "bytes": 2513,
+      "aggregate_sha256": "44be1b223367563ca466d3cac376286e57441f0ddaf1e067cc68466a6c999c41",
+      "categories": {
+        "pass": 3,
+        "fail": 31,
+        "excluded_ambiguous": 2
+      },
+      "fetch": {
+        "method": "included_in",
+        "suite": "yyjson_tests",
+        "note": "json.org site returned HTTP 403 in this environment; files come from the pinned yyjson mirror of JSON_checker"
+      },
+      "notes": "pass01-03 expected valid; fail01/fail18 are marked EXCLUDE (top-level scalar and deep nesting are accepted/ambiguous under RFC 8259) and recorded separately"
+    }
+  ],
+  "reference_libraries": {
+    "yyjson": {
+      "version": "0.13.0",
+      "source": "https://github.com/ibireme/yyjson",
+      "local_source_lookup": "$JSON_LIBS_DIR/yyjson/src, build/jsonlibs/yyjson/src, third_party/yyjson",
+      "sha256_local_check": "harness records sha256 of the yyjson.c/yyjson.h actually compiled"
+    }
+  }
+}
