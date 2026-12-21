@@ -3168,13 +3168,6 @@
     (while active
       (do
         (set done (const bool false))
-        (if (gt depth (const u64 0))
-          (do
-            (set fp (add fbase (shl (sub depth (const u64 1)) (const u64 4))))
-            (if (ne (shr (call w_rl fp (const u64 8)) (const u64 32)) (const u64 0))
-              (do (set pos (call w_fst_dom_key op pos nbase sh src srclen idx pretty)))
-              (do)))
-          (do))
         (set na (add nbase (shl idx (const u64 4))))
         (set w0 (cast wrap u64 (call raw_ld_u32_local na)))
         (set kind (band w0 (const u64 7)))
@@ -3264,6 +3257,10 @@
                   (do (set pos (call w_fst_indent op pos depth)))
                   (do))
                 (set idx (add idx (const u64 1)))
+                (if (eq kind (const u64 7))
+                  (do (set pos (call w_fst_dom_key op pos nbase sh src srclen
+                                   idx pretty)))
+                  (do))
                 (set done (const bool false))
                 (continue))))
           (do))
@@ -3298,6 +3295,10 @@
                   (do (set pos (call w_fst_indent op pos depth)))
                   (do))
                 (set idx next_idx)
+                (if isobj
+                  (do (set pos (call w_fst_dom_key op pos nbase sh src srclen
+                                   idx pretty)))
+                  (do))
                 (set going (const bool false)))
               (do
                 (set depth (sub depth (const u64 1)))
