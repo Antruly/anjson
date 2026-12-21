@@ -20,7 +20,7 @@ BENCH_ANL := tests/bench/json/bench.anl \
 .PHONY: all check build test parity smoke bench bench-cabi bench-corpora \
         bench-evidence json-testsuite-test fuzz-json lib capi-test builder-test \
         yyjson-compat yyjson-compat-test bench-yyjson-compat bench-json-builder \
-        fetch-corpora evidence-suites clean
+        fetch-corpora evidence-suites read-modes-test clean
 
 all: build
 
@@ -53,6 +53,16 @@ capi-test: lib
 		echo "capi-test: C compiler '$(CC)' not found; skipped C smoke"; \
 	fi
 
+read-modes-test: lib
+	python3 tests/json_read_modes_smoke.py
+	@if command -v $(CC) >/dev/null 2>&1; then \
+		$(CC) -std=c11 -O2 -Wall -Wextra -Werror -Iinclude tests/read_modes_c_smoke.c \
+			-L$(BUILD) -lanjson -Wl,-rpath,'$$ORIGIN' -lm -o $(BUILD)/read_modes_c_smoke && \
+		./$(BUILD)/read_modes_c_smoke; \
+	else \
+		echo "read-modes-test: C compiler '$(CC)' not found; skipped C smoke"; \
+	fi
+
 builder-test: lib
 	python3 tests/builder_smoke.py
 	@if command -v $(CC) >/dev/null 2>&1; then \
@@ -72,7 +82,7 @@ yyjson-compat-test: yyjson-compat
 	python3 tests/yyjson_compat_smoke.py
 
 
-test: check build parity smoke capi-test builder-test
+test: check build parity smoke capi-test builder-test read-modes-test
 
 parity:
 	python3 tests/json_native_parity.py
