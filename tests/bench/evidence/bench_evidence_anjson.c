@@ -3,13 +3,20 @@
  * Usage:
  *   bench_evidence_anjson parse|access|stringify <file> <queries.tsv>
  *                        [iters] [warmup] [rounds]
- *   bench_evidence_anjson mem <file>
+ *                        [default|insitu|pool] [pool_bytes]
+ *   bench_evidence_anjson poolmin <file>
+ *   bench_evidence_anjson mem <file> [default|baseline|native|insitu|pool]
+ *                        [pool_bytes]
  *
  * Timed rounds print 9 space-separated integers:
  *   parse_ns free_ns access_ns copy_ns ok root_chk query_chk out_len out_hash
  * For stringify the parse_ns column carries the timed anjson_minify() write
  * time, matching the existing bench_corpora convention; free_ns is 0 because
  * the output buffer is caller-owned and reused.
+ * For insitu the per-iteration mutable input copy is timed in copy_ns and
+ * excluded from parse_ns, matching the yyjson-insitu driver.  For pool the
+ * pool handle is initialized inside the timed parse step (like
+ * yyjson_alc_pool_init in the yyjson driver) and parse/free use that arena.
  */
 #define _POSIX_C_SOURCE 200809L
 #include <stdint.h>
@@ -20,6 +27,8 @@
 
 #include "anjson.h"
 #include "evidence_spec.h"
+
+#define EVIDENCE_INSITU_PAD 4
 
 static uint64_t now_ns(void) {
   struct timespec ts;
@@ -122,14 +131,106 @@ static uint64_t run_queries(int64_t doc, const EvidenceQueryList *qs,
   return h;
 }
 
-static int run_mem(const char *corpus, const char *file) {
+static int variant_kind(const char *v) {
+  if (strcmp(v, "insitu") == 0) return 1;
+  if (strcmp(v, "pool") == 0) return 2;
+  return 0;
+}
+
+static int pool_try(const uint8_t *buf, size_t len, uint8_t *pbuf,
+                    size_t psize) {
+  anjson_pool pool = anjson_pool_init(pbuf, psize);
+  if (pool <= 0) return 0;
+  anjson_parse_error err;
+  err.code = 0;
+  err.offset = 0;
+  int64_t doc = anjson_pool_parse(pool, buf, len, 0, &err);
+  int ok = doc > 0;
+  if (ok) anjson_free(doc);
+  anjson_pool_free(pool);
+  return ok;
+}
+
+static int mode_poolmin(const char *file) {
+  size_t len = 0;
+  uint8_t *buf = read_file(file, &len);
+  if (!buf) return 3;
+  size_t probe = len * 2 + 65536;
+  if (probe < 512) probe = 512;
+  size_t cap = 0;
+  uint8_t *pbuf = NULL;
+  for (;;) {
+    if (probe > cap) {
+      uint8_t *nb = (uint8_t *)realloc(pbuf, probe);
+      if (!nb) { free(pbuf); free(buf); return 4; }
+      pbuf = nb;
+      cap = probe;
+    }
+    if (pool_try(buf, len, pbuf, probe)) break;
+    if (probe > (512ull << 20)) {
+      free(pbuf);
+      free(buf);
+      return 5;
+    }
+    probe *= 2;
+  }
+  size_t lo = 512, hi = probe;
+  while (lo < hi) {
+    size_t mid = lo + (hi - lo) / 2;
+    if (pool_try(buf, len, pbuf, mid)) hi = mid;
+    else lo = mid + 1;
+  }
+  printf("min_pool_bytes %zu\n", lo);
+  free(pbuf);
+  free(buf);
+  return 0;
+}
+
+static int run_mem(const char *corpus, const char *file, const char *variant,
+                   size_t pool_bytes) {
+  int kind = variant_kind(variant);
+  if (kind == 2 && pool_bytes == 0) {
+    fprintf(stderr, "mem pool requires pool_bytes\n");
+    return 2;
+  }
   long rss_start = evidence_read_vmrss_kb();
   size_t len = 0;
   uint8_t *buf = read_file(file, &len);
   if (!buf) return 3;
   long rss_input = evidence_read_vmrss_kb();
-  size_t err = 0;
-  int64_t doc = anjson_parse(buf, len, &err);
+  uint8_t *mbuf = NULL;
+  uint8_t *pbuf = NULL;
+  long rss_copy = -1, rss_pool = -1;
+  if (kind == 1) {
+    mbuf = (uint8_t *)malloc(len + EVIDENCE_INSITU_PAD + 1);
+    if (!mbuf) { free(buf); return 4; }
+    memcpy(mbuf, buf, len);
+    memset(mbuf + len, 0, EVIDENCE_INSITU_PAD + 1);
+    rss_copy = evidence_read_vmrss_kb();
+  } else if (kind == 2) {
+    pbuf = (uint8_t *)malloc(pool_bytes);
+    if (!pbuf) { free(buf); return 4; }
+    rss_pool = evidence_read_vmrss_kb();
+  }
+  anjson_parse_error aerr;
+  aerr.code = 0;
+  aerr.offset = 0;
+  size_t parse_err = 0;
+  anjson_pool pool = 0;
+  int64_t doc = 0;
+  if (kind == 1) {
+    doc = anjson_parse_insitu(mbuf, len, 0, &aerr);
+    parse_err = aerr.offset;
+  } else if (kind == 2) {
+    pool = anjson_pool_init(pbuf, pool_bytes);
+    if (pool > 0) doc = anjson_pool_parse(pool, buf, len, 0, &aerr);
+    else aerr.code = ANJSON_ERR_INVALID_ARGUMENT;
+    parse_err = aerr.offset;
+  } else {
+    size_t err = 0;
+    doc = anjson_parse(buf, len, &err);
+    parse_err = err;
+  }
   long rss_hold = evidence_read_vmrss_kb();
   uint32_t typ = 0;
   int64_t root_len = -1;
@@ -138,15 +239,23 @@ static int run_mem(const char *corpus, const char *file) {
     root_len = anjson_path_len(doc, (const uint8_t *)"", 0);
   }
   if (doc > 0) anjson_free(doc);
+  if (pool > 0) anjson_pool_free(pool);
   long rss_after = evidence_read_vmrss_kb();
+  free(mbuf);
+  free(pbuf);
   free(buf);
   long rss_after_buf = evidence_read_vmrss_kb();
-  printf("backend=anjson variant=baseline corpus=%s bytes=%zu "
-         "rss_start_kb=%ld rss_input_kb=%ld rss_hold_kb=%ld "
-         "rss_after_kb=%ld rss_after_buf_free_kb=%ld "
+  printf("backend=anjson variant=%s corpus=%s bytes=%zu "
+         "rss_start_kb=%ld rss_input_kb=%ld ",
+         kind == 0 ? "baseline" : variant, corpus, len, rss_start,
+         rss_input);
+  if (kind == 1) printf("rss_copy_kb=%ld ", rss_copy);
+  if (kind == 2) printf("rss_pool_alloc_kb=%ld pool_bytes=%zu ", rss_pool,
+                        pool_bytes);
+  printf("rss_hold_kb=%ld rss_after_kb=%ld rss_after_buf_free_kb=%ld "
          "root_type=%u root_len=%lld parse_ok=%d error_offset=%zu\n",
-         corpus, len, rss_start, rss_input, rss_hold, rss_after,
-         rss_after_buf, typ, (long long)root_len, doc > 0 ? 1 : 0, err);
+         rss_hold, rss_after, rss_after_buf, typ, (long long)root_len,
+         doc > 0 ? 1 : 0, parse_err);
   return doc > 0 ? 0 : 1;
 }
 
@@ -154,13 +263,25 @@ int main(int argc, char **argv) {
   if (argc < 3) return 2;
   const char *mode = argv[1];
   const char *file = argv[2];
-  if (strcmp(mode, "mem") == 0) return run_mem(file, file);
+  if (strcmp(mode, "poolmin") == 0) return mode_poolmin(file);
+  if (strcmp(mode, "mem") == 0) {
+    const char *variant = argc > 3 ? argv[3] : "default";
+    size_t pool_bytes = argc > 4 ? (size_t)strtoull(argv[4], NULL, 10) : 0;
+    return run_mem(file, file, variant, pool_bytes);
+  }
   if (argc < 4) return 2;
   const char *qfile = argv[3];
   uint64_t iters = argc > 4 ? strtoull(argv[4], NULL, 10) : 10;
   uint64_t warm = argc > 5 ? strtoull(argv[5], NULL, 10) : 2;
   uint64_t rounds = argc > 6 ? strtoull(argv[6], NULL, 10) : 5;
+  const char *variant = argc > 7 ? argv[7] : "default";
+  size_t pool_bytes = argc > 8 ? (size_t)strtoull(argv[8], NULL, 10) : 0;
   if (iters == 0 || rounds == 0) return 2;
+  int kind = variant_kind(variant);
+  if (kind == 2 && pool_bytes == 0) {
+    fprintf(stderr, "pool variant requires pool_bytes\n");
+    return 2;
+  }
 
   size_t len = 0;
   uint8_t *buf = read_file(file, &len);
@@ -173,24 +294,71 @@ int main(int argc, char **argv) {
       free(buf);
       return 2;
     }
+    uint8_t mbuf_storage[1];
+    uint8_t *mbuf = mbuf_storage;
+    uint8_t *pbuf = NULL;
+    if (kind == 1) {
+      mbuf = (uint8_t *)malloc(len + EVIDENCE_INSITU_PAD + 1);
+      if (!mbuf) { evidence_free_queries(&qs); free(buf); return 4; }
+      memset(mbuf, 0, len + EVIDENCE_INSITU_PAD + 1);
+    } else if (kind == 2) {
+      pbuf = (uint8_t *)malloc(pool_bytes);
+      if (!pbuf) { evidence_free_queries(&qs); free(buf); return 4; }
+    }
     uint8_t sbuf[8192];
+
     for (uint64_t i = 0; i < warm; i++) {
-      size_t err = 0;
-      int64_t doc = anjson_parse(buf, len, &err);
+      anjson_parse_error aerr;
+      aerr.code = 0;
+      aerr.offset = 0;
+      int64_t doc = 0;
+      if (kind == 1) {
+        memcpy(mbuf, buf, len);
+        memset(mbuf + len, 0, EVIDENCE_INSITU_PAD);
+        doc = anjson_parse_insitu(mbuf, len, 0, &aerr);
+      } else if (kind == 2) {
+        anjson_pool pool = anjson_pool_init(pbuf, pool_bytes);
+        if (pool > 0) doc = anjson_pool_parse(pool, buf, len, 0, &aerr);
+      } else {
+        size_t err = 0;
+        doc = anjson_parse(buf, len, &err);
+      }
       if (doc > 0) {
         if (access) (void)run_queries(doc, &qs, sbuf, sizeof sbuf);
         anjson_free(doc);
       }
     }
+
     for (uint64_t r = 0; r < rounds; r++) {
-      uint64_t parse_ns = 0, free_ns = 0, access_ns = 0;
+      uint64_t parse_ns = 0, free_ns = 0, access_ns = 0, copy_ns = 0;
       uint64_t ok = 0, root_chk = 0, query_chk = 0;
       for (uint64_t i = 0; i < iters; i++) {
-        size_t err = 0;
-        uint64_t t0 = now_ns();
-        int64_t doc = anjson_parse(buf, len, &err);
-        uint64_t t1 = now_ns();
-        parse_ns += t1 - t0;
+        anjson_parse_error aerr;
+        aerr.code = 0;
+        aerr.offset = 0;
+        int64_t doc = 0;
+        if (kind == 1) {
+          uint64_t c0 = now_ns();
+          memcpy(mbuf, buf, len);
+          memset(mbuf + len, 0, EVIDENCE_INSITU_PAD);
+          uint64_t c1 = now_ns();
+          copy_ns += c1 - c0;
+          doc = anjson_parse_insitu(mbuf, len, 0, &aerr);
+          uint64_t p1 = now_ns();
+          parse_ns += p1 - c1;
+        } else if (kind == 2) {
+          uint64_t p0 = now_ns();
+          anjson_pool pool = anjson_pool_init(pbuf, pool_bytes);
+          if (pool > 0) doc = anjson_pool_parse(pool, buf, len, 0, &aerr);
+          uint64_t p1 = now_ns();
+          parse_ns += p1 - p0;
+        } else {
+          size_t err = 0;
+          uint64_t t0 = now_ns();
+          doc = anjson_parse(buf, len, &err);
+          uint64_t t1 = now_ns();
+          parse_ns += t1 - t0;
+        }
         if (doc > 0) {
           uint32_t rt = anjson_type(doc);
           int64_t rl = anjson_path_len(doc, (const uint8_t *)"", 0);
@@ -210,10 +378,12 @@ int main(int argc, char **argv) {
           ok++;
         }
       }
-      print_round(parse_ns, free_ns, access_ns, 0, ok, root_chk,
+      print_round(parse_ns, free_ns, access_ns, copy_ns, ok, root_chk,
                   query_chk, 0, 0);
     }
     evidence_free_queries(&qs);
+    if (kind == 1) free(mbuf);
+    if (kind == 2) free(pbuf);
     free(buf);
     return 0;
   }
