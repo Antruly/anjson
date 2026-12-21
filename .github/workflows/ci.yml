@@ -45,7 +45,7 @@ jobs:
                        "SECURITY.md", "CODE_OF_CONDUCT.md", "GOVERNANCE.md",
                        "DISCLAIMER.md", "AGENTS.md", "THIRD_PARTY_NOTICES.md",
                        "CHANGELOG.md", "docs/API.md", "docs/BENCHMARKS.md",
-                       "docs/C_API.md", "docs/YYJSON_COMPAT.md",
+                       "docs/C_API.md", "docs/JSON_BUILDER.md", "docs/YYJSON_COMPAT.md",
                        "include/anjson.h", "compat/yyjson/yyjson.h",
                        "compat/yyjson/README.md"]:
               assert (root / name).is_file() and (root / name).stat().st_size > 0, f"missing {name}"
@@ -102,7 +102,7 @@ jobs:
           make -C anjson-src -j2 CC=clang \
             ANLANGC="$GITHUB_WORKSPACE/compiler/build/anlangc" \
             ANLANG_STD="$GITHUB_WORKSPACE/compiler/anlang/lib/std" \
-            lib capi-test yyjson-compat-test
+            lib capi-test builder-test yyjson-compat-test
       - name: Benchmarks (C yyjson controls skip when sources are absent)
         run: |
           make -C anjson-src -j2 CC=clang \

@@ -38,6 +38,11 @@ anjson 在单个无依赖 AnLang 模块 `src/anjson.anl` 中实现了完整的�
   分段遍历，并显式返回 fallback；`value_type` 返回根类型。
 - **写入与格式化**：`escape`、`quote`、`unescape_or`、`minify_or`、`pretty_or` 使用
   紧凑 `bytes.*` 缓冲与 SIMD 分块扫描；无空白的 `minify_or` 直接返回原串。
+- **原生 C JSON builder/写入器**：`src/builder.anl` 提供流式紧凑 JSON 构建器
+  （C ABI 的 `anjson_builder_*`）：对象/数组、转义键/字符串（嵌入 NUL、`\u00XX`/短
+  转义）、完整 64 位整数、与 yyjson 一致的有限浮点格式、粘性状态错误、可复用 reset
+  缓冲，以及零拷贝 `data()`/`len()` 或 `write_into()` 输出。见
+  [`docs/JSON_BUILDER.md`](docs/JSON_BUILDER.md)。
 - **JSON Pointer**：`pointer_escape`、`pointer_unescape_or`、`pointer_join_or`
   实现 RFC 6901 令牌处理与严格 fallback 语义。
 - **语义一致性门禁**：`tests/json_native_parity.py` 对完整 113 用例、2000/10000 层
@@ -53,11 +58,13 @@ make check                 # 静态检查库、C ABI 包装层与基准 harness
 make build                 # 构建 smoke 程序
 make lib                   # 构建 C ABI 动态库（build/libanjson.so）
 make capi-test             # 运行 C ABI 的 ctypes 与 C11 smoke 测试
+make builder-test          # 运行 JSON builder 的 ctypes 与 C11 smoke 测试
 make yyjson-compat         # 构建 yyjson 兼容子集动态库（build/libanjson_yyjson.so）
 make yyjson-compat-test    # 运行 yyjson 兼容子集 C11 smoke 与符号检查
-make test                  # check/build + parity（113 用例）+ 全部 smoke + capi-test
+make test                  # check/build + parity（113 用例）+ smoke + capi-test + builder-test
 make bench                 # DOM/校验/查询/写入基准（yyjson 可选）
 make bench-cabi            # C ABI / FFI 开销基准（重建 lib；不加入 CI）
+make bench-json-builder    # HttpArena /json builder 基准对比 yyjson（docs/JSON_BUILDER.md）
 make bench-yyjson-compat   # 同一 C 程序对比真 yyjson（需 yyjson 源码）
 make bench-corpora         # 标准语料 + 公平性配置矩阵（docs/VALIDATION.md）
 make json-testsuite-test   # JSONTestSuite 318 文件 + 深嵌套（可选套件数据）
@@ -112,9 +119,11 @@ JSON_LIBS_DIR ?= /home/zwy/projects/anjson-refs
 ## C ABI / 其他语言调用
 
 `make lib` 使用 `anlangc build --shared` 构建 `build/libanjson.so`。
-`src/capi.anl`（`(module anjson.capi)`）导出 12 个 C 符号，声明见
+`src/capi.anl`（`(module anjson.capi)`）导出 40 个 C 符号（12 个解析/查询/校验/
+minify + 28 个 builder/写入器），声明见
 [`include/anjson.h`](include/anjson.h)，完整参考见
-[`docs/C_API.md`](docs/C_API.md)。工具链需包含 `build --shared` 与原始内存桥接
+[`docs/C_API.md`](docs/C_API.md)，builder 与 HttpArena 基准见
+[`docs/JSON_BUILDER.md`](docs/JSON_BUILDER.md)。工具链需包含 `build --shared` 与原始内存桥接
 原语（`bytes.new_from_raw`、`bytes.copy_to_raw`、`bytes.append_raw`），当前由
 AnLang 的 `feat/c-abi-shared` 分支提供。
 
@@ -179,7 +188,11 @@ lib.anjson_free(doc)
 可立即复用。`anjson_path_string` 与 `anjson_minify` 写入调用方缓冲：成功时
 `*out_len` 为字节数（不含可选的结尾 NUL）；仅当 `out != NULL` 且 `cap >= len + 1`
 时写入 NUL；`ANJSON_ERR_BUFFER_TOO_SMALL`（-5）不修改 `out`，并把 `*out_len` 设为
-所需长度；`out == NULL, cap == 0` 用于查询长度。
+所需长度；`out == NULL, cap == 0` 用于查询长度。原生 builder（`anjson_builder_new`/
+`reset`/`free`、`begin_object`/`end_object`、`begin_array`/`end_array`、`key`、
+`add_null/bool/i64/u64/f64/string`、`key_*` 组合便捷调用、`data`/`len`/`complete`/
+`error`/`write_into`）向可复用缓冲直接追加紧凑 JSON；builder 错误保持粘性直到 reset，
+NaN/Infinity 返回 `ANJSON_ERR_NONFINITE`（-7）。
 
 限制：AnLang `string` 不能出现在 `(export c)` 签名中，因此字符串统一按
 `(pointer, length)` 字节缓冲传递；句柄为单线程对象，运行时内部没有锁，多线程同时
@@ -274,7 +287,8 @@ twitter/citm/canada 为 yyjson native 的 0.768x / 0.615x / 0.684x（对 yyjson
 Pre-1.0，仍在开发中。在 Linux x86_64 与固定 AnLang 工具链快照下全部套件通过：
 113 用例原生/解释器一致性（`deep=2000/10000`、`reuse=1000`、ASan 泄漏检查）、转义/
 查询路径/写入/反转义/JSON Pointer smoke、C ABI 的 ctypes/C11 smoke
-（`make capi-test`）、yyjson 兼容子集 C11 smoke（`make yyjson-compat-test`）、
+（`make capi-test`）、JSON builder 的 ctypes/C11 smoke（`make builder-test`）、
+yyjson 兼容子集 C11 smoke（`make yyjson-compat-test`）、
 JSONTestSuite 一致性（318 文件：95 `y_`、188 `n_`、35 `i_`；
 `y_`/`n_` 全部通过，318/318 与原生 AnLang 模块一致，记录运行中 `i_` 与 yyjson 默认
 差异为 0）、10k/100k 层数组与对象深嵌套、差分 fuzz（2000 用例，seed 20261221，另加
@@ -286,6 +300,7 @@ harness。已知限制与编译器原语缺口见 [`docs/BENCHMARKS.md`](docs/BE
 
 - [`docs/API.md`](docs/API.md) — API 参考与完整导出列表。
 - [`docs/C_API.md`](docs/C_API.md) — C ABI 头文件、错误码、所有权与 C/Python 示例。
+- [`docs/JSON_BUILDER.md`](docs/JSON_BUILDER.md) — 原生 JSON builder/写入器 API、格式规则、限制与 HttpArena `/json` 基准。
 - [`docs/YYJSON_COMPAT.md`](docs/YYJSON_COMPAT.md) — yyjson 兼容子集、差异、归属与基准。
 - [`compat/yyjson/README.md`](compat/yyjson/README.md) — 兼容头/库用法与支持子集。
 - [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) — 基准输入、协议、结果与 C 对照配置。

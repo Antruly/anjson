@@ -23,6 +23,16 @@ Entries are generated from conventional commit subjects.
   move parser context fields to handle cells to reduce spills, tighten SIMD
   number-window validation, and record array chunk-table candidates only for
   subtrees large enough to use tables.
+- Rebuild the native JSON builder around a raw 160-byte metadata block with
+  aligned direct loads/stores, a cached top frame, call-free fast paths with
+  out-of-line escape/grow fallbacks, combined 8-byte stores for key
+  punctuation/content and closing punctuation/value tokens, two-digit integer
+  table formatting below `10^8`, page-safe 16-byte SIMD special-byte scanning,
+  and lazy output header-length synchronization. The same-payload HttpArena
+  `/json` benchmark now measures `0.37x–0.69x` of yyjson min time and
+  `0.53x–0.72x` median time on nine of ten pairs (one noisy median at `0.27x`)
+  with byte-identical outputs, down from `1.3x–1.76x` slower; callgrind total I refs on the `(50,1)` driver fell from `23,062,460`
+  to `12,336,237` (`-46.5%`).
 - Add the minified DOM fast parser and string-array SIMD path.
 - Add fast number/literal parsing and unchecked node arena writes.
 - Tune dense key scans, string-array helper and value dispatch; avoid the
@@ -40,6 +50,24 @@ Entries are generated from conventional commit subjects.
 
 ### Added
 
+- Native compact JSON builder/writer C ABI (`src/builder.anl`, `src/capi.anl`,
+  `include/anjson.h`): opaque reusable `anjson_builder` handle with
+  new/free/reset/reserve, begin/end object/array, escaped `key`, `add_null`,
+  `add_bool`, `add_i64`, `add_u64`, `add_f64` (yyjson-compatible shortest
+  notation, NaN/Infinity rejected), `add_string`, combined `key_*` convenience
+  calls, sticky state errors (`ANJSON_ERR_STATE` -6, `ANJSON_ERR_NONFINITE`
+  -7), borrowed `data()`/`len()`/`complete()` and two-phase `write_into()`.
+  Strings/keys match yyjson escaping (short escapes, uppercase `\u00XX`,
+  embedded NUL, raw UTF-8/slash); a 20,024-case finite-double differential
+  check against yyjson 0.13.0 showed identical bytes.
+- Builder test suites (`tests/builder_smoke.py`, `tests/builder_c_smoke.c`,
+  `make builder-test`, wired into `make test` and CI).
+- HttpArena `/json` same-payload benchmark (`tests/bench/bench_json_builder.py`,
+  `tests/bench/json_builder_bench.c`, `make bench-json-builder`) rebuilding
+  libuvcpp's `build_json` shape for dataset pairs including `(50,1)`,
+  `(25,4)`, `(40,8)`, `(50,6)` and validation pairs; verifies byte-identical
+  output/SHA-256/FNV-1a-64 against yyjson 0.13.0 mutable serialization and
+  documents honest baseline/native timing results in `docs/JSON_BUILDER.md`.
 - yyjson-compatible C API read/query subset (`compat/yyjson/yyjson.h`,
   `compat/yyjson/src/compat.anl`, `build/libanjson_yyjson.so`): 33 plain C
   symbols matching yyjson 0.13.0 names, constants, prototypes and semantics for
