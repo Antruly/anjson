@@ -148,21 +148,35 @@
     (unsafe (ptr.store p v))
     (return (const unit)))
 
+  ; Value handles are 16-byte aligned proxy addresses; the optional C header
+  ; inline path ors a 3-bit type tag into the low bits. Mask those bits before
+  ; dereferencing a handle that may have come from either path.
+  (fn val_core
+    (private)
+    (inline)
+    (params (vaddr u64)) (ret u64) (effects alloc) (safety unsafe)
+    (return (band vaddr (const u64 18446744073709551600))))
+
   (fn proxy_node
     (private)
     (inline)
     (params (vaddr u64)) (ret u64) (effects alloc) (safety unsafe)
-    (return (band (call raw_ld_u64 (add vaddr (const u64 8)))
+    (let v (call val_core vaddr))
+    (return (band (call raw_ld_u64 (add v (const u64 8)))
                   (const u64 281474976710640))))
 
   (fn proxy_side
     (private)
     (inline)
     (params (vaddr u64)) (ret u64) (effects alloc) (safety unsafe)
-    (let base (call raw_ld_u64 vaddr))
-    (let pd (call raw_ld_u64 (add base (const u64 32))))
-    (let sd (call raw_ld_u64 (add base (const u64 40))))
-    (return (add sd (shl (sub vaddr pd) (const u64 2)))))
+    (let v (call val_core vaddr))
+    (let sw (call raw_ld_u64 v))
+    (if (eq (band sw (const u64 7)) (const u64 7)) (do
+      (let tbl (band sw (const u64 18446744073709551552)))
+      (let pd (call raw_ld_u64 (add tbl (const u64 2056))))
+      (let sd (call raw_ld_u64 (add tbl (const u64 2080))))
+      (return (add sd (shl (sub v pd) (const u64 2))))) (do))
+    (return (band sw (const u64 18446744073709551552))))
 
   (fn raw_eq_bytes
     (private)
@@ -205,6 +219,42 @@
       (set j (add j (const u64 1)))))
     (return h))
 
+  (fn key_fp0
+    (private)
+    (inline)
+    (params (addr u64) (n u64)) (ret u64) (effects alloc) (safety unsafe)
+    (if (ge n (const u64 8))
+      (do (return (call raw_ld_u64 addr))) (do))
+    (if (ge n (const u64 4))
+      (do
+        (let lo (cast wrap u64 (call raw_ld_u32 addr)))
+        (let hi (cast wrap u64 (call raw_ld_u32 (add addr (sub n (const u64 4))))))
+        (return (bor lo (shl hi (const u64 32))))) (do))
+    (let v (const u64 0))
+    (let i (const u64 0))
+    (while (lt i n) (do
+      (set v (bor v (shl (call raw_ld_u8 (add addr i))
+                         (mul i (const u64 8)))))
+      (set i (add i (const u64 1)))))
+    (return v))
+
+  (fn key_fp1
+    (private)
+    (inline)
+    (params (addr u64) (n u64)) (ret u64) (effects alloc) (safety unsafe)
+    (if (le n (const u64 8)) (do (return (const u64 0))) (do))
+    (return (call raw_ld_u64 (add addr (sub n (const u64 8))))))
+
+  (fn obj_cache_slot
+    (private)
+    (inline)
+    (params (klen u64) (f0 u64) (f1 u64)) (ret u64) (effects alloc) (safety unsafe)
+    (let h (bxor (mul f0 (const u64 11400714819323198485))
+                 (bxor (mul f1 (const u64 13787848793156543929))
+                       (mul klen (const u64 10723151780598845931)))))
+    (return (band (bxor (shr h (const u64 58)) (shr h (const u64 32)))
+                  (const u64 63))))
+
   (fn next_slash_paddr
     (private)
     (inline)
@@ -223,11 +273,12 @@
     (if (eq a (const u64 0)) (do (return (unsafe (ptr.null u8)))) (do))
     (return (unsafe (ptr.from_u64 u8 a))))
 
-  ; Per-document lazy proxy pool. Proxy record (64 bytes, zero-initialized):
-  ;   0 carrier base address, 8 node address, 16 cached contiguous string
-  ;   pointer, 24 cached contiguous key pointer, 32 object lookup cache
-  ;   (low32 child+1, high32 key length), 40 array lookup cache (low32
-  ;   index+1, high32 child+1), 48 cached real f64 bits, 56 cached flag.
+  ; Per-document lazy proxy pool. Proxy record (16 bytes):
+  ;   0 carrier base address, 8 tagged node address + kind/count.
+  ; Parallel side record (64 bytes, zero-initialized):
+  ;   0 cached string pointer / 16-byte key fingerprint, 16 cached decoded
+  ;   key pointer, 24 last child proxy, 32 last key length or index+1,
+  ;   40 cached real f64 bits, 48 cached flag, 56 escaped key length.
   (fn ensure_proxies
     (private)
     (inline)
@@ -257,6 +308,12 @@
     (if (eq rawsh (const u64 0))
       (do (bytes.free ph) (bytes.free sh) (return (const u64 0))) (do))
     (let sa (band (add rawsh (const u64 63)) (const u64 18446744073709551552)))
+    (let tblbase (band (add base (const u64 831)) (const u64 18446744073709551552)))
+    (let zi (const u64 0))
+    (let zend (shl cnt (const u64 3)))
+    (while (lt zi zend) (do
+      (call raw_st_u64 (add sa (shl zi (const u64 3))) (const u64 0))
+      (set zi (add zi (const u64 1)))))
     (call raw_st_u64 (add base (const u64 304)) (cast wrap u64 ph))
     (call raw_st_u64 (add base (const u64 32)) pa)
     (call raw_st_u64 (add base (const u64 40)) sa)
@@ -264,6 +321,11 @@
     (call raw_st_u64 (add base (const u64 368)) (cast wrap u64 sh))
     (let nbase (add data (const u64 48)))
     (let inaddr (call raw_ld_u64 (add base (const u64 24))))
+    (call raw_st_u64 (add tblbase (const u64 2048)) nbase)
+    (call raw_st_u64 (add tblbase (const u64 2056)) pa)
+    (call raw_st_u64 (add tblbase (const u64 2064)) inaddr)
+    (call raw_st_u64 (add tblbase (const u64 2072)) base)
+    (call raw_st_u64 (add tblbase (const u64 2080)) sa)
     (let pp pa)
     (let sp sa)
     (let naddrp nbase)
@@ -271,12 +333,19 @@
     (while (lt pi cnt) (do
       (let w0 (call raw_ld_u32 naddrp))
       (let kd (band w0 (const u32 7)))
-      (call raw_st_u64 pp base)
+      (let psw (if (eq kd (const u32 7))
+                 (bor tblbase (const u64 7))
+                 (bor sp (cast wrap u64 kd))))
+      (call raw_st_u64 (add sp (const u64 56)) base)
       (let tagw (const u64 0))
       (if (or (eq kd (const u32 6)) (eq kd (const u32 7))) (do
+        (call raw_st_u64 sp nbase)
+        (call raw_st_u64 (add sp (const u64 8)) pa)
+        (call raw_st_u64 (add sp (const u64 40)) inaddr)
         (let cv (cast wrap u64 (call raw_ld_u32 (add naddrp (const u64 12)))))
         (if (eq cv (const u64 0)) (do
           (set tagw (bor naddrp (bor (cast wrap u64 kd) (const u64 8))))
+          (set psw (bor psw (const u64 8)))
           (call raw_st_u32 naddrp (bor w0 (const u32 8))))
           (do
             (if (lt cv (const u64 65535)) (do
@@ -284,8 +353,11 @@
                                          (shl (add cv (const u64 1)) (const u64 48))))))
               (do (set tagw (bor naddrp (cast wrap u64 kd))))))))
         (do (set tagw (bor naddrp (cast wrap u64 kd)))))
+      (call raw_st_u64 pp psw)
       (call raw_st_u64 (add pp (const u64 8)) tagw)
       (if (eq kd (const u32 5)) (do
+        (call raw_st_u64 (add sp (const u64 8))
+              (cast wrap u64 (call raw_ld_u32 (add naddrp (const u64 12)))))
         (let soff (call raw_ld_u32 (add naddrp (const u64 8))))
         (if (eq (band soff (const u32 2147483648)) (const u32 0))
           (do (call raw_st_u64 sp (add inaddr (cast wrap u64 soff))))
@@ -296,7 +368,6 @@
         (do
           (let kl (call key_len_of base naddrp))
           (let ka_ign (call key_addr_for base naddrp pp))
-          (call raw_st_u64 (add sp (const u64 56)) kl)
           (if (lt kl (const u64 16777216)) (do
             (let ekf (bor (band w0 (const u32 255))
                           (bor (shl (cast wrap u32 kl) (const u32 8))
@@ -408,11 +479,11 @@
     (let ptr (const u64 0))
     (if (eq (band off (const u32 2147483648)) (const u32 0))
       (do
-        (let nb1 (call raw_ld_u64 val))
+        (let nb1 (call raw_ld_u64 (add sd (const u64 56))))
         (let inaddr (call raw_ld_u64 (add nb1 (const u64 24))))
         (set ptr (add inaddr (cast wrap u64 off))))
       (do
-        (let nb2 (call raw_ld_u64 val))
+        (let nb2 (call raw_ld_u64 (add sd (const u64 56))))
         (let shv (call get_sh_data nb2))
         (if (eq shv (const u64 0)) (do (return (const u64 0))) (do))
         (let cellbase (cast wrap u64 (band off (const u32 2147483647))))
@@ -620,17 +691,42 @@
     (if (eq cnt (const u64 0)) (do (return (const u64 0))) (do))
     (if (gt klen (const u64 4294967295))
       (do (return (const u64 0))) (do))
-    (let base (call raw_ld_u64 obj))
-    (let sd (call proxy_side obj))
-    (let cached (if (eq sd (const u64 0)) (const u64 0)
-                    (call raw_ld_u64 (add sd (const u64 24)))))
-    (if (ne cached (const u64 0)) (do
-      (if (eq (call raw_ld_u64 (add sd (const u64 32))) klen) (do
-        (let cnode (call proxy_node cached))
-        (if (call key_match_raw base cnode kaddr klen)
-          (do (return cached)) (do)))
-        (do)))
+    (let objc (call val_core obj))
+    (let tbl (band (call raw_ld_u64 objc) (const u64 18446744073709551552)))
+    (let base (call raw_ld_u64 (add tbl (const u64 2072))))
+    (let sd (add (call raw_ld_u64 (add tbl (const u64 2080)))
+                 (shl (sub objc
+                          (call raw_ld_u64 (add tbl (const u64 2056))))
+                      (const u64 2))))
+    (let f0 (const u64 0))
+    (let f1 (const u64 0))
+    (if (le klen (const u64 16)) (do
+      (set f0 (call key_fp0 kaddr klen))
+      (set f1 (call key_fp1 kaddr klen)))
       (do))
+    (if (le klen (const u64 16)) (do
+      (let slot (call obj_cache_slot klen f0 f1))
+      (let eb (add tbl (shl slot (const u64 5))))
+      (let pw (bor objc (band klen (const u64 15))))
+      (let hi (if (eq klen (const u64 16)) (const u64 8) (const u64 0)))
+      (let cw (call raw_ld_u64 (add eb (const u64 8))))
+      (if (and (eq (call raw_ld_u64 eb) pw)
+               (and (eq (band cw (const u64 8)) hi)
+                    (and (eq (call raw_ld_u64 (add eb (const u64 16))) f0)
+                         (and (eq (call raw_ld_u64 (add eb (const u64 24))) f1)
+                              (ne (band cw (const u64 18446744073709551600))
+                                  (const u64 0))))))
+        (do (return cw))
+        (do)))
+      (do
+        (let cached (call raw_ld_u64 (add sd (const u64 24))))
+        (if (ne cached (const u64 0)) (do
+          (if (eq (call raw_ld_u64 (add sd (const u64 32))) klen) (do
+            (let cnode (call proxy_node cached))
+            (if (call key_match_raw base cnode kaddr klen)
+              (do (return cached)) (do)))
+            (do)))
+          (do))))
     (let data (call raw_ld_u64 (add base (const u64 16))))
     (let nbase (add data (const u64 48)))
     (let child (add node (const u64 16)))
@@ -639,10 +735,21 @@
       (if (call key_match_raw base child kaddr klen) (do
         (let cidx (shr (sub child nbase) (const u64 4)))
         (let pr (call proxy_for base cidx))
-        (if (ne sd (const u64 0)) (do
-          (call raw_st_u64 (add sd (const u64 24)) pr)
-          (call raw_st_u64 (add sd (const u64 32)) klen)) (do))
-        (return pr))
+        (let kind (band (call raw_ld_u32 child) (const u32 7)))
+        (let ptag (bor pr (cast wrap u64 kind)))
+        (if (le klen (const u64 16)) (do
+          (let slot2 (call obj_cache_slot klen f0 f1))
+          (let eb2 (add tbl (shl slot2 (const u64 5))))
+          (let pw2 (bor objc (band klen (const u64 15))))
+          (let cflag (if (eq klen (const u64 16)) (const u64 8) (const u64 0)))
+          (call raw_st_u64 eb2 pw2)
+          (call raw_st_u64 (add eb2 (const u64 8)) (bor ptag cflag))
+          (call raw_st_u64 (add eb2 (const u64 16)) f0)
+          (call raw_st_u64 (add eb2 (const u64 24)) f1))
+          (do
+            (call raw_st_u64 (add sd (const u64 24)) ptag)
+            (call raw_st_u64 (add sd (const u64 32)) klen)))
+        (return ptag))
         (do))
       (set child (call next_sibling_addr nbase child))
       (set i (add i (const u64 1)))))
@@ -659,6 +766,8 @@
       (do (return (const u64 0))) (do))
     (let cnt (cast wrap u64 (call raw_ld_u32 (add node (const u64 12)))))
     (if (ge idx cnt) (do (return (const u64 0))) (do))
+    (if (eq idx (const u64 0))
+      (do (return (add (call val_core arr) (const u64 16)))) (do))
     (let sd (call proxy_side arr))
     (let cached (if (eq sd (const u64 0)) (const u64 0)
                     (call raw_ld_u64 (add sd (const u64 24)))))
@@ -666,7 +775,7 @@
              (eq (call raw_ld_u64 (add sd (const u64 32)))
                  (add idx (const u64 1))))
       (do (return cached)) (do))
-    (let base (call raw_ld_u64 arr))
+    (let base (call raw_ld_u64 (add sd (const u64 56))))
     (let data (call raw_ld_u64 (add base (const u64 16))))
     (let nbase (add data (const u64 48)))
     (let child (add node (const u64 16)))
@@ -695,6 +804,10 @@
     (if (not sl) (do (bytes.free h) (return (const u64 0))) (do))
     (let addr (bytes.data_addr h))
     (if (eq addr (const u64 0)) (do (bytes.free h) (return (const u64 0))) (do))
+    (let zi (const u64 0))
+    (while (lt zi (const u64 2048)) (do
+      (call raw_st_u64 (add addr (shl zi (const u64 3))) (const u64 0))
+      (set zi (add zi (const u64 1)))))
     (call raw_st_u64 (add base (const u64 328)) (cast wrap u64 h))
     (call raw_st_u64 (add base (const u64 336)) addr)
     (return addr))
@@ -846,9 +959,9 @@
     (private)
     (params (dom i64) (input i64) (data u64) (inaddr u64))
     (ret i64) (effects alloc) (safety unsafe)
-    (let c (bytes.new (const u64 768)))
+    (let c (bytes.new (const u64 2944)))
     (if (le c (const i64 0)) (do (return (const i64 0))) (do))
-    (let sl (bytes.set_len c (const u64 768)))
+    (let sl (bytes.set_len c (const u64 2944)))
     (if (not sl) (do (bytes.free c) (return (const i64 0))) (do))
     (let a (bytes.store_u64_le c (const u64 0) (cast wrap u64 dom)))
     (let b (bytes.store_u64_le c (const u64 8) (cast wrap u64 input)))
@@ -856,8 +969,8 @@
     (let e (bytes.store_u64_le c (const u64 24) inaddr))
     (let z (bytes.store_u64_le c (const u64 32) (const u64 0)))
     (let za (bytes.data_addr c))
-    (let zo (const u64 304))
-    (while (lt zo (const u64 768)) (do
+    (let zo (const u64 32))
+    (while (lt zo (const u64 2944)) (do
       (call raw_st_u64 (add za zo) (const u64 0))
       (set zo (add zo (const u64 8)))))
     (if (or (not a) (or (not b) (or (not d) (or (not e) (not z)))))
@@ -1511,8 +1624,10 @@
     (ret u32) (effects alloc) (safety unsafe) (export c)
     (if (ptr.is_null val) (do (return (const u32 0))) (do))
     (let v (ptr.to_u64 val))
-    (return (band (cast wrap u32 (call raw_ld_u64 (add v (const u64 8))))
-                  (const u32 7))))
+    (let low (band v (const u64 7)))
+    (if (ne low (const u64 0)) (do (return (cast wrap u32 low))) (do))
+    (let vc (call val_core v))
+    (return (band (cast wrap u32 (call raw_ld_u64 vc)) (const u32 7))))
 
   (fn anjson_val_is_null
     (doc "return whether a value handle denotes JSON null")
@@ -1672,7 +1787,7 @@
     (if (ne (band kf (const u32 7)) (const u32 3))
       (do (return fallback)) (do))
     (let bits (call raw_ld_u64 (add node (const u64 8))))
-    (if (ne (band kf (const u32 16)) (const u32 0))
+    (if (ne (band kf (const u32 48)) (const u32 0))
       (do (return (cast wrap i64 bits))) (do))
     (if (le bits (const u64 9223372036854775807))
       (do (return (cast wrap i64 bits))) (do))
@@ -1688,7 +1803,7 @@
     (let kf (call raw_ld_u32 node))
     (if (ne (band kf (const u32 7)) (const u32 3))
       (do (return fallback)) (do))
-    (if (ne (band kf (const u32 16)) (const u32 0))
+    (if (ne (band kf (const u32 48)) (const u32 0))
       (do (return fallback)) (do))
     (return (call raw_ld_u64 (add node (const u64 8)))))
 
@@ -1707,7 +1822,7 @@
         (if (ne (call raw_ld_u64 (add sd (const u64 48))) (const u64 0)) (do
           (let pf (unsafe (ptr.from_u64 f64 (add sd (const u64 40)))))
           (return (unsafe (ptr.load pf)))) (do))) (do))
-      (let base (call raw_ld_u64 v))
+      (let base (call raw_ld_u64 (add sd (const u64 56))))
       (let rv (call node_real_f64 base node fallback))
       (if (ne sd (const u64 0)) (do
         (let pc (unsafe (ptr.from_u64 f64 (add sd (const u64 40)))))
@@ -1717,7 +1832,7 @@
       (do))
     (if (eq kind (const u32 3)) (do
       (let bits (call raw_ld_u64 (add node (const u64 8))))
-      (if (ne (band kf (const u32 16)) (const u32 0)) (do
+      (if (ne (band kf (const u32 48)) (const u32 0)) (do
         (let raw_s (cast wrap i64 bits))
         (return (match (cast checked f64 raw_s) (ok x) x (err) fallback)))
         (do))
@@ -1753,7 +1868,7 @@
       (if (ne sd (const u64 0)) (do
         (if (ne (call raw_ld_u64 (add sd (const u64 48))) (const u64 0))
           (do (return (call raw_ld_u64 (add sd (const u64 40))))) (do))) (do))
-      (let base (call raw_ld_u64 v))
+      (let base (call raw_ld_u64 (add sd (const u64 56))))
       (let x (call node_real_f64 base node (const f64 0.0)))
       (if (ne sd (const u64 0)) (do
         (let p (unsafe (ptr.from_u64 f64 (add sd (const u64 40)))))
@@ -1788,7 +1903,8 @@
         (call raw_st_u64 (add ita (const u64 16)) (const u64 0))
         (call raw_st_u64 (add ita (const u64 24)) (const u64 0))
         (return (const bool false))) (do))
-    (let base (call raw_ld_u64 v))
+    (let sdv (call proxy_side v))
+    (let base (call raw_ld_u64 (add sdv (const u64 56))))
     (let data (call raw_ld_u64 (add base (const u64 16))))
     (if (eq data (const u64 0))
       (do
@@ -1910,7 +2026,8 @@
         (call raw_st_u64 ita (const u64 0))
         (return (const bool false)))
       (do))
-    (let base (call raw_ld_u64 v))
+    (let sdv (call proxy_side v))
+    (let base (call raw_ld_u64 (add sdv (const u64 56))))
     (let data (call raw_ld_u64 (add base (const u64 16))))
     (if (eq data (const u64 0))
       (do
@@ -2002,7 +2119,9 @@
     (params (val (rawptr u8)))
     (ret u64) (effects alloc) (safety unsafe) (export c)
     (if (ptr.is_null val) (do (return (const u64 0))) (do))
-    (let base (call raw_ld_u64 (ptr.to_u64 val)))
+    (let sdv (call proxy_side (ptr.to_u64 val)))
+    (if (eq sdv (const u64 0)) (do (return (const u64 0))) (do))
+    (let base (call raw_ld_u64 (add sdv (const u64 56))))
     (if (eq base (const u64 0)) (do (return (const u64 0))) (do))
     (return (call ensure_proxies base)))
 
@@ -2013,7 +2132,8 @@
     (if (not (ptr.is_null out_len)) (do (ptr.store out_len (const u64 0))) (do))
     (if (ptr.is_null val) (do (return (unsafe (ptr.null u8)))) (do))
     (let v (ptr.to_u64 val))
-    (let base (call raw_ld_u64 v))
+    (let sdv (call proxy_side v))
+    (let base (call raw_ld_u64 (add sdv (const u64 56))))
     (let cur (call proxy_node v))
     (let kl (call key_len_of base cur))
     (let ka (call key_addr_for base cur v))
@@ -2025,6 +2145,7 @@
     (doc "advance an array iterator and return the next value handle plus its type code")
     (params (iter (rawptr-mut u8)) (out_type (rawptr-mut u32)))
     (ret (rawptr u8)) (effects alloc) (safety unsafe) (export c)
+    (if (not (ptr.is_null out_type)) (do (ptr.store out_type (const u32 0))) (do))
     (if (ptr.is_null iter) (do (return (unsafe (ptr.null u8)))) (do))
     (let ita (ptr.to_u64 iter))
     (let rem (call raw_ld_u64 (add ita (const u64 16))))
@@ -2069,7 +2190,8 @@
     (let ita (ptr.to_u64 iter))
     (let v (ptr.to_u64 obj))
     (let node (call proxy_node v))
-    (let base (call raw_ld_u64 v))
+    (let sdv (call proxy_side v))
+    (let base (call raw_ld_u64 (add sdv (const u64 56))))
     (let data (call raw_ld_u64 (add base (const u64 16))))
     (if (eq data (const u64 0)) (do (return (const bool false))) (do))
     (let pd (call ensure_proxies base))
@@ -2096,7 +2218,8 @@
     (let ita (ptr.to_u64 iter))
     (let v (ptr.to_u64 arr))
     (let node (call proxy_node v))
-    (let base (call raw_ld_u64 v))
+    (let sdv (call proxy_side v))
+    (let base (call raw_ld_u64 (add sdv (const u64 56))))
     (let data (call raw_ld_u64 (add base (const u64 16))))
     (if (eq data (const u64 0)) (do (return (const bool false))) (do))
     (let pd (call ensure_proxies base))

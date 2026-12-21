@@ -767,6 +767,188 @@ int main(void) {
         CHECK(anjson_obj_iter_init(dr, &gcit) == true, "gc iter init");
         anjson_obj_iter_next_kv(&gcit, &one);
         anjson_free(dd);
+        /* server/inline value-handle mixing and decoded-key iteration */
+        const char *mx =
+            "{\"a\":\"hello\",\"n\":12,\"obj\":{\"k\":1},"
+            "\"arr\":[7,8],\"z\":\"\\u4e2d\" ,"
+            "\"a\\nb\":1,\"\\u4e2d\":2,\"quote\\\"k\":3,"
+            "\"back\\\\k\":4,\"pair\":5,\"pair\":6}";
+        int64_t md = anjson_parse((const uint8_t *)mx, strlen(mx), NULL);
+        CHECK(md > 0, "mix parse");
+        anjson_val mr = anjson_doc_root(md);
+        anjson_obj_iter mit;
+        CHECK(anjson_obj_iter_init(mr, &mit) == true, "mix iter init");
+        anjson_kv mkv;
+        anjson_val m_ival = NULL, m_iobj = NULL, m_iarr = NULL;
+        while (anjson_obj_iter_next_kv(&mit, &mkv) == 1) {
+            if (mkv.key_len == 1 && mkv.key[0] == 'a') m_ival = mkv.val;
+            if (mkv.key_len == 3 && memcmp(mkv.key, "obj", 3) == 0)
+                m_iobj = mkv.val;
+            if (mkv.key_len == 3 && memcmp(mkv.key, "arr", 3) == 0)
+                m_iarr = mkv.val;
+        }
+        CHECK(m_ival != NULL && m_iobj != NULL && m_iarr != NULL,
+              "mix inline values found");
+        /* pass inline-produced (tagged) values to the exported symbols */
+        CHECK((anjson_val_type)(m_ival) == ANJSON_TYPE_STRING,
+              "mix server val_type");
+        memset(sbuf, 0, sizeof(sbuf));
+        on = 0;
+        CHECK((anjson_str_copy)(m_ival, sbuf, sizeof(sbuf), &on) == ANJSON_OK &&
+                  on == 5 && memcmp(sbuf, "hello", 5) == 0,
+              "mix server str_copy tagged value");
+        CHECK((anjson_obj_len)(m_iobj) == 1 &&
+                  anjson_val_u64((anjson_obj_getn)(m_iobj,
+                                                   (const uint8_t *)"k", 1),
+                                 0) == 1,
+              "mix server obj_getn tagged object");
+        CHECK((anjson_arr_len)(m_iarr) == 2 &&
+                  anjson_val_u64((anjson_arr_get)(m_iarr, 1), 0) == 8,
+              "mix server arr_get tagged array");
+        sp = (const uint8_t *)(anjson_str_data)(anjson_obj_get(mr, "z"), &sn);
+        CHECK(sp != NULL && sn == 3 && memcmp(sp, "\xE4\xB8\xAD", 3) == 0,
+              "mix server str_data tagged unicode");
+        /* decoded multi-escape object keys, order and duplicates */
+        anjson_obj_iter kit;
+        CHECK(anjson_obj_iter_init(mr, &kit) == true, "key iter init");
+        const char *dk[11];
+        size_t dl[11];
+        int kn = 0;
+        while (anjson_obj_iter_next_kv(&kit, &mkv) == 1 && kn < 11) {
+            dk[kn] = (const char *)mkv.key;
+            dl[kn] = mkv.key_len;
+            kn++;
+        }
+        CHECK(kn == 11 && dl[5] == 3 && memcmp(dk[5], "a\nb", 3) == 0 &&
+                  dl[6] == 3 && memcmp(dk[6], "\xE4\xB8\xAD", 3) == 0 &&
+                  dl[7] == 7 && memcmp(dk[7], "quote\"k", 7) == 0 &&
+                  dl[8] == 6 && memcmp(dk[8], "back\\k", 6) == 0 &&
+                  dl[9] == 4 && memcmp(dk[9], "pair", 4) == 0 &&
+                  dl[10] == 4 && memcmp(dk[10], "pair", 4) == 0,
+              "decoded escaped/unicode keys/order");
+        CHECK(anjson_val_u64(anjson_obj_getn(mr, (const uint8_t *)"a\nb", 3),
+                             0) == 1 &&
+                  anjson_val_u64(
+                      anjson_obj_getn(mr, (const uint8_t *)"\xE4\xB8\xAD", 3),
+                      0) == 2,
+              "obj_getn decoded escaped keys");
+        anjson_val mturn = anjson_obj_get(mr, "n");
+        CHECK((anjson_val_i64)(mturn, 9) == 12 &&
+                  (anjson_val_u64)(mturn, 9) == 12 &&
+                  (anjson_val_bool)(mturn, true) == true,
+              "mix server typed getters on tagged value");
+        anjson_free(md);
+        /* server-side lookup then inline lookup must not alias all-zero keys */
+        const char *zk = "{\"abc\":1,\"\\u0000\\u0000\\u0000\":2}";
+        int64_t zd = anjson_parse((const uint8_t *)zk, strlen(zk), NULL);
+        anjson_val zr = anjson_doc_root(zd);
+        anjson_val zs = (anjson_obj_getn)(zr, (const uint8_t *)"abc", 3);
+        anjson_val zv = anjson_obj_getn(zr, (const uint8_t *)"\0\0\0", 3);
+        CHECK(zs != NULL && zv != NULL && anjson_val_u64(zv, 99) == 2,
+              "server/inline all-zero key cache");
+        anjson_free(zd);
+        /* negative zero typed getters match yyjson predicates */
+        const char *nj = "{\"nz\":-0,\"big\":18446744073709551615}";
+        int64_t nd = anjson_parse((const uint8_t *)nj, strlen(nj), NULL);
+        anjson_val nr = anjson_doc_root(nd);
+        anjson_val nz = anjson_obj_get(nr, "nz");
+        CHECK(anjson_val_type(nz) == ANJSON_TYPE_INT &&
+                  anjson_val_i64(nz, 5) == 0 &&
+                  anjson_val_u64(nz, 77) == 77 &&
+                  anjson_val_f64(nz, -1.0) == 0.0,
+              "negative zero getters");
+        double bigd = anjson_val_f64(anjson_obj_get(nr, "big"), -1.0);
+        CHECK(bigd > 1.84467440737095e19 && bigd < 1.84467440737096e19,
+              "u64max f64 conversion");
+        anjson_free(nd);
+        /* long escaped value string (materialized cell copy) */
+        char *escj = (char *)malloc(4100);
+        CHECK(escj != NULL, "esc alloc");
+        if (escj) {
+            char *q = escj;
+            memcpy(q, "{\"s\":\"", 6); q += 6;
+            for (int i = 0; i < 1000; i++) { *q++ = '\\'; *q++ = 'n'; }
+            memcpy(q, "\"}", 2); q += 2; *q = 0;
+            int64_t esd = anjson_parse((const uint8_t *)escj, (size_t)(q - escj),
+                                       NULL);
+            anjson_val esv = anjson_obj_get(anjson_doc_root(esd), "s");
+            sp = anjson_str_data(esv, &sn);
+            int okesc = sp != NULL && sn == 1000;
+            for (size_t i = 0; okesc && i < 1000; i++)
+                if (sp[i] != '\n') okesc = 0;
+            CHECK(okesc && anjson_str_len(esv) == 1000,
+                  "long escaped string decode");
+            anjson_free(esd);
+            free(escj);
+        }
+        /* arr_iter_next_info type output reset and unchecked init */
+        const char *aj2 = "{\"a\":1,\"e\":[],\"o\":{}}";
+        int64_t ad2 = anjson_parse((const uint8_t *)aj2, strlen(aj2), NULL);
+        anjson_val ar2 = anjson_doc_root(ad2);
+        anjson_val ae = anjson_obj_get(ar2, "e");
+        anjson_arr_iter aei;
+        CHECK(anjson_arr_iter_init_unchecked(ae, &aei) == true &&
+                  anjson_arr_iter_has_next(&aei) == false,
+              "unchecked empty arr init");
+        anjson_val ao = anjson_obj_get(ar2, "o");
+        anjson_obj_iter aoi;
+        CHECK(anjson_obj_iter_init_unchecked(ao, &aoi) == true &&
+                  anjson_obj_iter_has_next(&aoi) == false,
+              "unchecked empty obj init");
+        uint32_t outt = 0xBEEF;
+        CHECK(anjson_arr_iter_next_info(&aei, &outt) == NULL && outt == 0,
+              "arr_iter_next_info end zero type");
+        anjson_val aa = anjson_obj_get(ar2, "a");
+        (void)aa;
+        const char *aj3 = "[1,true]";
+        int64_t ad3 = anjson_parse((const uint8_t *)aj3, strlen(aj3), NULL);
+        anjson_arr_iter a3i;
+        CHECK(anjson_arr_iter_init(anjson_doc_root(ad3), &a3i) == true,
+              "arr info init");
+        outt = 0xDEAD;
+        anjson_val a3v = anjson_arr_iter_next_info(&a3i, &outt);
+        CHECK(a3v != NULL && outt == ANJSON_TYPE_INT &&
+                  anjson_val_type(a3v) == ANJSON_TYPE_INT,
+              "arr info first");
+        outt = 0xDEAD;
+        a3v = anjson_arr_iter_next_info(&a3i, &outt);
+        CHECK(a3v != NULL && outt == ANJSON_TYPE_BOOL &&
+                  anjson_val_type(a3v) == ANJSON_TYPE_BOOL,
+              "arr info second");
+        outt = 0xDEAD;
+        CHECK(anjson_arr_iter_next_info(&a3i, &outt) == NULL && outt == 0,
+              "arr info exhausted");
+        anjson_free(ad2);
+        anjson_free(ad3);
+        /* 70000-element array exercises counts beyond the 65535 tag range */
+        {
+            size_t cap = 70000 * 7 + 16;
+            char *lj = (char *)malloc(cap);
+            CHECK(lj != NULL, "large arr alloc");
+            if (lj) {
+                char *q = lj;
+                *q++ = '[';
+                for (int i = 0; i < 70000; i++) {
+                    if (i) *q++ = ',';
+                    q += sprintf(q, "%d", i);
+                }
+                *q++ = ']';
+                int64_t lg = anjson_parse((const uint8_t *)lj, (size_t)(q - lj),
+                                          NULL);
+                anjson_val lgr = anjson_doc_root(lg);
+                anjson_arr_iter lgi;
+                CHECK(anjson_arr_len(lgr) == 70000 &&
+                          anjson_val_u64(anjson_arr_get(lgr, 69999), 0) == 69999 &&
+                          anjson_val_u64(anjson_arr_get_last(lgr), 0) == 69999 &&
+                          anjson_arr_iter_init(lgr, &lgi) == true,
+                      "large array len/get");
+                int cnt = 0;
+                while (anjson_arr_iter_next(&lgi) != NULL) cnt++;
+                CHECK(cnt == 70000, "large array iter count");
+                free(lj);
+                anjson_free(lg);
+            }
+        }
         printf("dom/iter/pointer: access/identifiers/iterators/RFC6901 ok\n");
     }
 

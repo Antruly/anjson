@@ -457,11 +457,11 @@ ANJSON__INLINE uint32_t anjson__ld32(const void *p) {
 ANJSON__INLINE void anjson__st64(void *p, uint64_t v) {
     memcpy(p, &v, sizeof(v));
 }
-/* Core value slot (32 bytes): [0] carrier base, [8] tagged node address,
- * [16] side-cache record pointer. Side record (64 bytes): [0] key fp0 or
- * string data pointer, [8] key fp1, [16] slow/escaped key cache, [24] cached
- * child/element core-slot pointer, [32] cached key length / index+1, [40]
- * real f64 bits, [48] real cached flag. */
+/* Proxy record (16 bytes): [0] side-record pointer, [8] tagged node
+ * address/kind. Side record (64 bytes): [0] string data pointer or key fp0,
+ * [8] string length or key fp1, [16] escaped key cache, [24] cached
+ * child proxy, [32] cached key length / index+1, [40] real f64 bits,
+ * [48] real cached flag, [56] carrier base. */
 ANJSON__INLINE uint64_t anjson__core(anjson_val v) {
     return ((uint64_t)(uintptr_t)v) & ~(uint64_t)15u;
 }
@@ -489,14 +489,18 @@ ANJSON__INLINE bool anjson__val_is_empty_container(anjson_val v) {
 ANJSON__INLINE uint32_t anjson__tag(anjson_val v) {
     uint64_t low = (uint64_t)(uintptr_t)v & 7u;
     if (low != 0) return (uint32_t)low;
-    return (uint32_t)(anjson__tagged(v) & 7u);
+    return (uint32_t)(anjson__ld64((const void *)(uintptr_t)anjson__core(v)) & 7u);
 }
 ANJSON__INLINE uint64_t anjson__side(anjson_val v) {
     uint64_t p = anjson__core(v);
-    uint64_t base = anjson__ld64((const void *)(uintptr_t)p);
-    uint64_t pd = anjson__ld64((const void *)(uintptr_t)(base + 32));
-    uint64_t sd = anjson__ld64((const void *)(uintptr_t)(base + 40));
-    return sd + (((p - pd) << 2));
+    uint64_t sw = anjson__ld64((const void *)(uintptr_t)p);
+    if ((sw & 7u) == 7u) {
+        uint64_t tbl = sw & ~(uint64_t)63u;
+        uint64_t pd = anjson__ld64((const void *)(uintptr_t)(tbl + 2056));
+        uint64_t sd = anjson__ld64((const void *)(uintptr_t)(tbl + 2080));
+        return sd + ((p - pd) << 2);
+    }
+    return sw & ~(uint64_t)63u;
 }
 ANJSON__INLINE uint64_t anjson__next_node(uint64_t nbase, uint64_t cur) {
     uint32_t kf = anjson__ld32((const void *)(uintptr_t)cur);
@@ -532,22 +536,20 @@ ANJSON__INLINE int64_t anjson__arr_len(anjson_val arr) {
 }
 ANJSON__INLINE int64_t anjson__str_len(anjson_val val) {
     if (!val) return -1;
-    uint64_t tagged = anjson__tagged(val);
-    if ((tagged & 7u) != 5u) return -1;
-    uint64_t node = tagged & 0x0000FFFFFFFFFFF0ull;
-    return (int64_t)anjson__ld32((const void *)(uintptr_t)(node + 12));
+    uint64_t sw = anjson__ld64((const void *)(uintptr_t)anjson__core(val));
+    if ((sw & 7u) != 5u) return -1;
+    uint64_t side = sw & ~(uint64_t)63u;
+    return (int64_t)anjson__ld64((const void *)(uintptr_t)(side + 8));
 }
 ANJSON__INLINE const uint8_t *anjson__str_data(anjson_val val, size_t *out_len) {
     if (out_len) *out_len = 0;
     if (!val) return NULL;
-    if (anjson__tag(val) != 5u) return NULL;
-    uint64_t tagged = anjson__tagged(val);
-    uint64_t side = anjson__side(val);
+    uint64_t sw = anjson__ld64((const void *)(uintptr_t)anjson__core(val));
+    if ((sw & 7u) != 5u) return NULL;
+    uint64_t side = sw & ~(uint64_t)63u;
     uint64_t p = anjson__ld64((const void *)(uintptr_t)side);
     if (p != 0) {
-        uint64_t node = tagged & 0x0000FFFFFFFFFFF0ull;
-        uint32_t len = anjson__ld32((const void *)(uintptr_t)(node + 12));
-        if (out_len) *out_len = (size_t)len;
+        if (out_len) *out_len = (size_t)anjson__ld64((const void *)(uintptr_t)(side + 8));
         return (const uint8_t *)(uintptr_t)p;
     }
     return (anjson_str_data)(val, out_len);
@@ -581,7 +583,7 @@ ANJSON__INLINE int64_t anjson__val_i64(anjson_val val, int64_t fallback) {
     uint64_t node = tagged & 0x0000FFFFFFFFFFF0ull;
     uint32_t kf = anjson__ld32((const void *)(uintptr_t)node);
     uint64_t bits = anjson__ld64((const void *)(uintptr_t)(node + 8));
-    if ((kf & 16u) != 0) return (int64_t)bits;
+    if ((kf & 48u) != 0) return (int64_t)bits;
     if (bits <= (uint64_t)INT64_MAX) return (int64_t)bits;
     return fallback;
 }
@@ -591,7 +593,7 @@ ANJSON__INLINE uint64_t anjson__val_u64(anjson_val val, uint64_t fallback) {
     if (anjson__tag(val) != 3u) return fallback;
     uint64_t node = tagged & 0x0000FFFFFFFFFFF0ull;
     uint32_t kf = anjson__ld32((const void *)(uintptr_t)node);
-    if ((kf & 16u) != 0) return fallback;
+    if ((kf & 48u) != 0) return fallback;
     return anjson__ld64((const void *)(uintptr_t)(node + 8));
 }
 ANJSON__INLINE bool anjson__val_bool(anjson_val val, bool fallback) {
@@ -617,23 +619,24 @@ ANJSON__INLINE double anjson__val_f64(anjson_val val, double fallback) {
     return fallback;
 }
 
-ANJSON__INLINE uint64_t anjson__key_fp(const uint8_t *k, size_t n) {
-    uint64_t v = 0;
-    if (n == 8) {
-        memcpy(&v, k, 8);
-        return v;
+/* Injective fingerprint for a key of length n <= 16: x covers the first
+ * bytes, y the last bytes, using only fixed-size loads within [0, n). */
+ANJSON__INLINE void anjson__key_fp2(const uint8_t *k, size_t n,
+                                    uint64_t *out_x, uint64_t *out_y) {
+    uint64_t x = 0, y = 0;
+    if (n >= 8) {
+        memcpy(&x, k, 8);
+        if (n > 8) memcpy(&y, k + n - 8, 8);
+    } else if (n >= 4) {
+        uint32_t p, q;
+        memcpy(&p, k, 4);
+        memcpy(&q, k + n - 4, 4);
+        x = (uint64_t)p | ((uint64_t)q << 32);
+    } else {
+        for (size_t i = 0; i < n; i++) x |= (uint64_t)k[i] << (i * 8);
     }
-    for (size_t i = 0; i < n; i++) v |= (uint64_t)k[i] << (i * 8);
-    return v;
-}
-ANJSON__INLINE uint64_t anjson__key_fp_at(const uint8_t *k, size_t off, size_t n) {
-    uint64_t v = 0;
-    if (n == 8) {
-        memcpy(&v, k + off, 8);
-        return v;
-    }
-    for (size_t i = 0; i < n; i++) v |= (uint64_t)k[off + i] << (i * 8);
-    return v;
+    *out_x = x;
+    *out_y = y;
 }
 ANJSON__INLINE int anjson__bytes_eq(const uint8_t *a, const uint8_t *b, size_t n) {
     size_t i = 0;
@@ -689,33 +692,48 @@ ANJSON__INLINE int anjson__verify_cached(uint64_t inaddr, uint64_t child,
     return anjson__bytes_eq((const uint8_t *)(uintptr_t)(inaddr + koff), key, klen);
 }
 
+ANJSON__INLINE uint64_t anjson__obj_cache_slot(size_t klen, uint64_t f0, uint64_t f1) {
+    uint64_t h = (f0 * 0x9e3779b97f4a7c15ULL) ^
+                 (f1 * 0xbf58476d1ce4e5b9ULL) ^
+                 ((uint64_t)klen * 0x94d049bb133111ebULL);
+    return ((h >> 58) ^ (h >> 32)) & 63u;
+}
 ANJSON__INLINE anjson_val anjson__obj_getn(anjson_val obj, const uint8_t *key, size_t klen) {
     if (!obj || (!key && klen != 0) || klen > 0xffffffffu) return NULL;
     uint64_t pv = anjson__core(obj);
-    uint64_t tagged = anjson__ld64((const void *)(uintptr_t)(pv + 8));
-    if ((tagged & 7u) != 7u) return NULL;
-    uint64_t node = tagged & 0x0000FFFFFFFFFFF0ull;
-    uint64_t side = anjson__side(obj);
-    uint64_t cached_p = anjson__ld64((const void *)(uintptr_t)(side + 24));
-    if (cached_p != 0 && anjson__ld64((const void *)(uintptr_t)(side + 32)) == (uint64_t)klen) {
-        if (klen <= 16) {
-            uint64_t f0 = anjson__key_fp(key, klen < 8 ? klen : 8);
-            uint64_t f1 = klen > 8 ? anjson__key_fp_at(key, 8, klen - 8) : 0;
-            if (anjson__ld64((const void *)(uintptr_t)side) == f0 &&
-                anjson__ld64((const void *)(uintptr_t)(side + 8)) == f1)
-                return (anjson_val)(uintptr_t)cached_p;
-        } else {
-            uint64_t base = anjson__ld64((const void *)(uintptr_t)pv);
+    uint64_t sw = anjson__ld64((const void *)(uintptr_t)pv);
+    if ((sw & 7u) != 7u) return NULL;
+    uint64_t tbl = sw & ~(uint64_t)63u;
+    uint64_t f0 = 0, f1 = 0;
+    if (klen <= 16) {
+        anjson__key_fp2(key, klen, &f0, &f1);
+        uint64_t slot = anjson__obj_cache_slot(klen, f0, f1);
+        uint64_t eb = tbl + (slot << 5);
+        uint64_t pw = anjson__ld64((const void *)(uintptr_t)eb);
+        uint64_t cw = anjson__ld64((const void *)(uintptr_t)(eb + 8));
+        if (pw == (pv | (klen & 15)) &&
+            (cw & 8u) == ((klen & 16) ? 8u : 0u) &&
+            anjson__ld64((const void *)(uintptr_t)(eb + 16)) == f0 &&
+            (klen <= 8 || anjson__ld64((const void *)(uintptr_t)(eb + 24)) == f1) &&
+            (cw & ~(uint64_t)15u) != 0)
+            return (anjson_val)(uintptr_t)cw;
+    } else {
+        uint64_t side = anjson__side(obj);
+        uint64_t cached_p = anjson__ld64((const void *)(uintptr_t)(side + 24));
+        if (cached_p != 0 && anjson__ld64((const void *)(uintptr_t)(side + 32)) == (uint64_t)klen) {
+            uint64_t base = anjson__ld64((const void *)(uintptr_t)(tbl + 2072));
             uint64_t inaddr = anjson__ld64((const void *)(uintptr_t)(base + 24));
-            uint64_t cnode = anjson__ld64((const void *)(uintptr_t)(cached_p + 8)) & 0x0000FFFFFFFFFFF0ull;
+            uint64_t cnode = anjson__ld64((const void *)(uintptr_t)(anjson__core((anjson_val)(uintptr_t)cached_p) + 8)) & 0x0000FFFFFFFFFFF0ull;
             int vr = anjson__verify_cached(inaddr, cnode, key, klen);
             if (vr > 0) return (anjson_val)(uintptr_t)cached_p;
             if (vr < 0) return (anjson_obj_getn)(obj, key, klen);
         }
     }
+    uint64_t base = anjson__ld64((const void *)(uintptr_t)(tbl + 2072));
+    uint64_t tagged = anjson__ld64((const void *)(uintptr_t)(pv + 8));
+    uint64_t node = tagged & 0x0000FFFFFFFFFFF0ull;
     uint64_t cnt = anjson__count_tagged(tagged);
     if (cnt == 0) return NULL;
-    uint64_t base = anjson__ld64((const void *)(uintptr_t)pv);
     uint64_t data = anjson__ld64((const void *)(uintptr_t)(base + 16));
     uint64_t pd = anjson__ld64((const void *)(uintptr_t)(base + 32));
     if (data == 0 || pd == 0) return (anjson_obj_getn)(obj, key, klen);
@@ -726,14 +744,22 @@ ANJSON__INLINE anjson_val anjson__obj_getn(anjson_val obj, const uint8_t *key, s
         int ok = 0;
         if (anjson__key_match(inaddr, child, key, klen, &ok)) {
             uint64_t p = anjson__proxy_from_node(pd, nbase, child);
-            uint64_t f0 = klen <= 16 ? anjson__key_fp(key, klen < 8 ? klen : 8) : 0;
-            uint64_t f1 = (klen > 8 && klen <= 16)
-                ? anjson__key_fp_at(key, 8, klen - 8) : 0;
-            anjson__st64((void *)(uintptr_t)side, f0);
-            anjson__st64((void *)(uintptr_t)(side + 8), f1);
-            anjson__st64((void *)(uintptr_t)(side + 24), p);
-            anjson__st64((void *)(uintptr_t)(side + 32), (uint64_t)klen);
-            return (anjson_val)(uintptr_t)p;
+            uint32_t kind = anjson__ld32((const void *)(uintptr_t)child) & 7u;
+            uint64_t ptag = p | kind;
+            if (klen <= 16) {
+                uint64_t slot = anjson__obj_cache_slot(klen, f0, f1);
+                uint64_t eb = tbl + (slot << 5);
+                anjson__st64((void *)(uintptr_t)eb, pv | (klen & 15));
+                anjson__st64((void *)(uintptr_t)(eb + 8),
+                             ptag | ((klen & 16) ? 8u : 0u));
+                anjson__st64((void *)(uintptr_t)(eb + 16), f0);
+                anjson__st64((void *)(uintptr_t)(eb + 24), f1);
+            } else {
+                uint64_t side = anjson__side(obj);
+                anjson__st64((void *)(uintptr_t)(side + 24), ptag);
+                anjson__st64((void *)(uintptr_t)(side + 32), (uint64_t)klen);
+            }
+            return (anjson_val)(uintptr_t)ptag;
         }
         if (!ok) return (anjson_obj_getn)(obj, key, klen);
         child = anjson__next_node(nbase, child);
@@ -747,17 +773,22 @@ ANJSON__INLINE anjson_val anjson__obj_get(anjson_val obj, const char *key) {
 ANJSON__INLINE anjson_val anjson__arr_get(anjson_val arr, size_t idx) {
     if (!arr) return NULL;
     uint64_t pv = anjson__core(arr);
+    uint64_t sw = anjson__ld64((const void *)(uintptr_t)pv);
+    if ((sw & 7u) != 6u) return NULL;
+    if (idx == 0) {
+        if (sw & 8u) return NULL;
+        return (anjson_val)(uintptr_t)(pv + 16);
+    }
     uint64_t tagged = anjson__ld64((const void *)(uintptr_t)(pv + 8));
-    if ((tagged & 7u) != 6u) return NULL;
-    uint64_t side = anjson__side(arr);
+    uint64_t node = tagged & 0x0000FFFFFFFFFFF0ull;
+    uint64_t cnt = anjson__count_tagged(tagged);
+    if (idx >= (size_t)cnt) return NULL;
+    uint64_t side = sw & ~(uint64_t)63u;
     uint64_t cached_p = anjson__ld64((const void *)(uintptr_t)(side + 24));
     if (cached_p != 0 &&
         anjson__ld64((const void *)(uintptr_t)(side + 32)) == (uint64_t)(idx + 1))
         return (anjson_val)(uintptr_t)cached_p;
-    uint64_t node = tagged & 0x0000FFFFFFFFFFF0ull;
-    uint64_t cnt = anjson__count_tagged(tagged);
-    if (idx >= (size_t)cnt) return NULL;
-    uint64_t base = anjson__ld64((const void *)(uintptr_t)pv);
+    uint64_t base = anjson__ld64((const void *)(uintptr_t)(side + 56));
     uint64_t data = anjson__ld64((const void *)(uintptr_t)(base + 16));
     uint64_t pd = anjson__ld64((const void *)(uintptr_t)(base + 32));
     if (data == 0 || pd == 0) return (anjson_arr_get)(arr, idx);
@@ -781,28 +812,28 @@ ANJSON__INLINE anjson_val anjson__arr_get_last(anjson_val arr) {
 ANJSON__INLINE bool anjson__obj_iter_init(anjson_val obj, anjson_obj_iter *iter) {
     if (!iter) return false;
     uint64_t pv = obj ? anjson__core(obj) : 0;
-    uint64_t tagged = obj ? anjson__ld64((const void *)(uintptr_t)(pv + 8)) : 0;
-    if ((tagged & 7u) != 7u) {
+    uint64_t sw = obj ? anjson__ld64((const void *)(uintptr_t)pv) : 0;
+    if ((sw & 7u) != 7u) {
         iter->_state[2] = 0;
         iter->_state[3] = 0;
         return false;
     }
-    if ((tagged & 8u) != 0) {
+    if (sw & 8u) {
         iter->_state[1] = 0;
         iter->_state[2] = 0;
         iter->_state[3] = 0;
         return true;
     }
+    uint64_t tbl = sw & ~(uint64_t)63u;
+    uint64_t tagged = anjson__ld64((const void *)(uintptr_t)(pv + 8));
     uint64_t cnt = anjson__count_tagged(tagged);
     uint64_t node = tagged & 0x0000FFFFFFFFFFF0ull;
-    uint64_t base = anjson__ld64((const void *)(uintptr_t)pv);
-    uint64_t data = anjson__ld64((const void *)(uintptr_t)(base + 16));
-    uint64_t pd = anjson__ld64((const void *)(uintptr_t)(base + 32));
-    uint64_t nbase = data + 48;
+    uint64_t nbase = anjson__ld64((const void *)(uintptr_t)(tbl + 2048));
+    uint64_t pd = anjson__ld64((const void *)(uintptr_t)(tbl + 2056));
     iter->_state[1] = node + 16;
     iter->_state[2] = cnt;
     iter->_state[3] = 0;
-    iter->_state[4] = anjson__ld64((const void *)(uintptr_t)(base + 24));
+    iter->_state[4] = anjson__ld64((const void *)(uintptr_t)(tbl + 2064));
     iter->_state[5] = nbase;
     iter->_state[6] = pd - nbase;
     return true;
@@ -888,22 +919,22 @@ ANJSON__INLINE void anjson__obj_iter_free(anjson_obj_iter *iter) {
 ANJSON__INLINE bool anjson__arr_iter_init(anjson_val arr, anjson_arr_iter *iter) {
     if (!iter) return false;
     uint64_t pv = arr ? anjson__core(arr) : 0;
-    uint64_t tagged = arr ? anjson__ld64((const void *)(uintptr_t)(pv + 8)) : 0;
-    if ((tagged & 7u) != 6u) {
+    uint64_t sw = arr ? anjson__ld64((const void *)(uintptr_t)pv) : 0;
+    if ((sw & 7u) != 6u) {
         iter->_state[2] = 0;
         return false;
     }
-    if ((tagged & 8u) != 0) {
+    uint64_t side = sw & ~(uint64_t)63u;
+    if (sw & 8u) {
         iter->_state[1] = 0;
         iter->_state[2] = 0;
         return true;
     }
+    uint64_t tagged = anjson__ld64((const void *)(uintptr_t)(pv + 8));
     uint64_t cnt = anjson__count_tagged(tagged);
     uint64_t node = tagged & 0x0000FFFFFFFFFFF0ull;
-    uint64_t base = anjson__ld64((const void *)(uintptr_t)pv);
-    uint64_t data = anjson__ld64((const void *)(uintptr_t)(base + 16));
-    uint64_t pd = anjson__ld64((const void *)(uintptr_t)(base + 32));
-    uint64_t nbase = data + 48;
+    uint64_t nbase = anjson__ld64((const void *)(uintptr_t)side);
+    uint64_t pd = anjson__ld64((const void *)(uintptr_t)(side + 8));
     iter->_state[1] = node + 16;
     iter->_state[2] = cnt;
     iter->_state[3] = nbase;
@@ -970,23 +1001,23 @@ ANJSON__INLINE bool anjson__obj_iter_init_unchecked(anjson_val obj, anjson_obj_i
         return true;
     }
     uint64_t pv = anjson__core(obj);
-    uint64_t tagged = anjson__ld64((const void *)(uintptr_t)(pv + 8));
-    if ((tagged & 8u) != 0) {
+    uint64_t sw = anjson__ld64((const void *)(uintptr_t)pv);
+    if (sw & 8u) {
         iter->_state[1] = 0;
         iter->_state[2] = 0;
         iter->_state[3] = 0;
         return true;
     }
+    uint64_t tbl = sw & ~(uint64_t)63u;
+    uint64_t tagged = anjson__ld64((const void *)(uintptr_t)(pv + 8));
     uint64_t cnt = anjson__count_tagged(tagged);
     uint64_t node = tagged & 0x0000FFFFFFFFFFF0ull;
-    uint64_t base = anjson__ld64((const void *)(uintptr_t)pv);
-    uint64_t data = anjson__ld64((const void *)(uintptr_t)(base + 16));
-    uint64_t pd = anjson__ld64((const void *)(uintptr_t)(base + 32));
-    uint64_t nbase = data + 48;
+    uint64_t nbase = anjson__ld64((const void *)(uintptr_t)(tbl + 2048));
+    uint64_t pd = anjson__ld64((const void *)(uintptr_t)(tbl + 2056));
     iter->_state[1] = node + 16;
     iter->_state[2] = cnt;
     iter->_state[3] = 0;
-    iter->_state[4] = anjson__ld64((const void *)(uintptr_t)(base + 24));
+    iter->_state[4] = anjson__ld64((const void *)(uintptr_t)(tbl + 2064));
     iter->_state[5] = nbase;
     iter->_state[6] = pd - nbase;
     return true;
@@ -998,18 +1029,18 @@ ANJSON__INLINE bool anjson__arr_iter_init_unchecked(anjson_val arr, anjson_arr_i
         return true;
     }
     uint64_t pv = anjson__core(arr);
-    uint64_t tagged = anjson__ld64((const void *)(uintptr_t)(pv + 8));
-    if ((tagged & 8u) != 0) {
+    uint64_t sw = anjson__ld64((const void *)(uintptr_t)pv);
+    if (sw & 8u) {
         iter->_state[1] = 0;
         iter->_state[2] = 0;
         return true;
     }
+    uint64_t side = sw & ~(uint64_t)63u;
+    uint64_t tagged = anjson__ld64((const void *)(uintptr_t)(pv + 8));
     uint64_t cnt = anjson__count_tagged(tagged);
     uint64_t node = tagged & 0x0000FFFFFFFFFFF0ull;
-    uint64_t base = anjson__ld64((const void *)(uintptr_t)pv);
-    uint64_t data = anjson__ld64((const void *)(uintptr_t)(base + 16));
-    uint64_t pd = anjson__ld64((const void *)(uintptr_t)(base + 32));
-    uint64_t nbase = data + 48;
+    uint64_t nbase = anjson__ld64((const void *)(uintptr_t)side);
+    uint64_t pd = anjson__ld64((const void *)(uintptr_t)(side + 8));
     iter->_state[1] = node + 16;
     iter->_state[2] = cnt;
     iter->_state[3] = nbase;
