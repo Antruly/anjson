@@ -3657,6 +3657,242 @@
           (do))))
     (return (const i64 0)))
 
+  ; ---- fast direct mutable writer (simple flags, borrowed caller buffer) ----
+  ; Compact (flags 0) and two-space pretty (flags 64) serialization straight
+  ; into a caller buffer whose capacity covers a conservative upper bound.
+  ; Any unsupported flag, excessive nesting, tight buffer or non-finite value
+  ; returns -1 so the generic sink path runs.
+
+  (fn w_fst_str_raw
+    (private)
+    (params (op u64) (pos u64) (base u64) (off u64) (len u64) (arenalen u64))
+    (ret u64) (effects alloc)
+    (call w_st8 (add op pos) (const u32 34))
+    (let p (add pos (const u64 1)))
+    (let i (const u64 0))
+    (while (lt i len)
+      (do
+        (if (and (le (add i (const u64 8)) len)
+                 (le (add off (add i (const u64 8))) arenalen))
+          (do
+            (let x (call w_rl base (add off i)))
+            (if (not (call w_fst_danger_word x))
+              (do
+                (call w_st64 (add op p) x)
+                (set p (add p (const u64 8)))
+                (set i (add i (const u64 8))))
+              (do
+                (let j (const u64 0))
+                (while (lt j (const u64 8))
+                  (do
+                    (let c (band (shr x (shl j (const u64 3))) (const u64 255)))
+                    (if (or (lt c (const u64 32))
+                            (or (eq c (const u64 34)) (eq c (const u64 92))))
+                      (do (set p (call w_fst_esc_byte op p (cast wrap u32 c))))
+                      (do
+                        (call w_st8 (add op p) (cast wrap u32 c))
+                        (set p (add p (const u64 1)))))
+                    (set j (add j (const u64 1)))))
+                (set i (add i (const u64 8))))))
+          (do
+            (let cb (band (call w_rl base (add off i)) (const u64 255)))
+            (if (or (lt cb (const u64 32))
+                    (or (eq cb (const u64 34)) (eq cb (const u64 92))))
+              (do (set p (call w_fst_esc_byte op p (cast wrap u32 cb))))
+              (do
+                (call w_st8 (add op p) (cast wrap u32 cb))
+                (set p (add p (const u64 1)))))
+            (set i (add i (const u64 1)))))))
+    (call w_st8 (add op p) (const u32 34))
+    (return (add p (const u64 1))))
+
+  (fn w_fst_mut_key
+    (private)
+    (inline)
+    (params (op u64) (pos u64) (base u64) (node u64) (pretty bool)
+            (arenalen u64))
+    (ret u64) (effects alloc)
+    (let klen (cast wrap u64 (call raw_ld_u32_local (add node (const u64 12)))))
+    (let koff (cast wrap u64 (call raw_ld_u32_local (add node (const u64 16)))))
+    (let p (call w_fst_str_raw op pos base koff klen arenalen))
+    (return (call w_fst_colon op p pretty)))
+
+  (fn w_fast_mut_write
+    (private)
+    (params (dd u64) (op u64) (flags u32) (dlimit u64)) (ret i64)
+    (effects alloc)
+    (let pretty (ne (band flags (const u32 64)) (const u32 0)))
+    (let bufh (bytes.new (const u64 4608)))
+    (if (le bufh (const i64 0)) (do (return (const i64 -1))) (do))
+    (let baddr (bytes.data_addr bufh))
+    (if (eq baddr (const u64 0))
+      (do (bytes.free bufh) (return (const i64 -1))) (do))
+    (call w_st64 (add baddr (const u64 192)) (const u64 18446744073709551615))
+    (call w_st64 (add baddr (const u64 224)) (const u64 18446744073709551615))
+    (call w_st32_raw (add baddr (const u64 48)) (const u32 0))
+    (let h (cast wrap i64 baddr))
+    (let abase (call w_rl dd (const u64 48)))
+    (let alen (call w_rl dd (const u64 56)))
+    (let fbase (add baddr (const u64 288)))
+    (let fmax (if (gt dlimit (const u64 128)) (const u64 128) dlimit))
+    (let pos (const u64 0))
+    (let depth (const u64 0))
+    (let cur (call w_rl dd (const u64 8)))
+    (let active (const bool true))
+    (let done (const bool false))
+    (let going (const bool false))
+    (let kind (const u64 0))
+    (let cnt (const u64 0))
+    (let fp (const u64 0))
+    (let parent (const u64 0))
+    (let nxt (const u64 0))
+    (let fcount (const u64 0))
+    (let isobj (const bool false))
+    (let child (const u64 0))
+    (let bits (const u64 0))
+    (let soff (const u64 0))
+    (let slen (const u64 0))
+    (let rp (const i64 0))
+    (while active
+      (do
+        (set kind (cast wrap u64 (call raw_ld_u32_local (add cur (const u64 8)))))
+        (set done (const bool false))
+        (if (eq kind (const u64 1))
+          (do
+            (call w_st32_raw (add op pos) (const u32 1819047278))
+            (set pos (add pos (const u64 4)))
+            (set done (const bool true)))
+          (do))
+        (if (and (not done) (eq kind (const u64 2)))
+          (do
+            (if (ne (call w_rl cur (const u64 24)) (const u64 0))
+              (do
+                (call w_st32_raw (add op pos) (const u32 1702195828))
+                (set pos (add pos (const u64 4))))
+              (do
+                (call w_st64 (add op pos) (const u64 435728179558))
+                (set pos (add pos (const u64 5)))))
+            (set done (const bool true)))
+          (do))
+        (if (and (not done) (eq kind (const u64 3)))
+          (do
+            (set pos (call w_put_u64_pref op pos (const u64 0)
+                             (const u64 0) (call w_rl cur (const u64 24))))
+            (set done (const bool true)))
+          (do))
+        (if (and (not done) (eq kind (const u64 4)))
+          (do
+            (let pay (call w_rl cur (const u64 24)))
+            (if (lt (cast wrap i64 pay) (const i64 0))
+              (do
+                (set pos (call w_put_u64_pref op pos (const u64 45)
+                                 (const u64 1) (sub (const u64 0) pay))))
+              (do
+                (set pos (call w_put_u64_pref op pos (const u64 0)
+                                 (const u64 0) pay))))
+            (set done (const bool true)))
+          (do))
+        (if (and (not done) (eq kind (const u64 5)))
+          (do
+            (set rp (call w_fmt_f64_fast h op pos (call w_rl cur (const u64 24))))
+            (if (lt rp (const i64 0))
+              (do (bytes.free bufh) (return (const i64 -1)))
+              (do))
+            (set pos (cast wrap u64 rp))
+            (set done (const bool true)))
+          (do))
+        (if (and (not done) (eq kind (const u64 6)))
+          (do
+            (set soff (cast wrap u64
+                       (call raw_ld_u32_local (add cur (const u64 32)))))
+            (set slen (cast wrap u64
+                       (call raw_ld_u32_local (add cur (const u64 36)))))
+            (set pos (call w_fst_str_raw op pos abase soff slen alen))
+            (set done (const bool true)))
+          (do))
+        (if (and (not done)
+                 (or (eq kind (const u64 7)) (eq kind (const u64 8))))
+          (do
+            (set cnt (cast wrap u64
+                     (call raw_ld_u32_local (add cur (const u64 20)))))
+            (if (eq cnt (const u64 0))
+              (do
+                (if (eq kind (const u64 8))
+                  (do (call w_st16 (add op pos) (const u32 32123)))
+                  (do (call w_st16 (add op pos) (const u32 23899))))
+                (set pos (add pos (const u64 2)))
+                (set done (const bool true)))
+              (do
+                (if (ge depth fmax)
+                  (do (bytes.free bufh) (return (const i64 -1)))
+                  (do))
+                (if (eq kind (const u64 8))
+                  (do (call w_st8 (add op pos) (const u32 123)))
+                  (do (call w_st8 (add op pos) (const u32 91))))
+                (set pos (add pos (const u64 1)))
+                (set fp (add fbase (shl depth (const u64 5))))
+                (call w_st64 fp cur)
+                (call w_st64 (add fp (const u64 8)) (const u64 1))
+                (call w_st64 (add fp (const u64 16)) cnt)
+                (call w_st64 (add fp (const u64 24))
+                      (if (eq kind (const u64 8)) (const u64 1) (const u64 0)))
+                (set depth (add depth (const u64 1)))
+                (if pretty
+                  (do (set pos (call w_fst_indent op pos depth)))
+                  (do))
+                (set child (call w_mut_child cur (const u64 0)))
+                (if (eq kind (const u64 8))
+                  (do
+                    (set pos (call w_fst_mut_key op pos abase child pretty alen)))
+                  (do))
+                (set cur child)
+                (continue))))
+          (do))
+        (if (not done)
+          (do (bytes.free bufh) (return (const i64 -1)))
+          (do))
+        (set going (const bool true))
+        (while going
+          (do
+            (if (eq depth (const u64 0))
+              (do
+                (set active (const bool false))
+                (set going (const bool false))
+                (continue))
+              (do))
+            (set fp (add fbase (shl (sub depth (const u64 1)) (const u64 5))))
+            (set parent (call w_rl fp (const u64 0)))
+            (set nxt (call w_rl fp (const u64 8)))
+            (set fcount (call w_rl fp (const u64 16)))
+            (set isobj (ne (call w_rl fp (const u64 24)) (const u64 0)))
+            (if (lt nxt fcount)
+              (do
+                (call w_st8 (add op pos) (const u32 44))
+                (set pos (add pos (const u64 1)))
+                (if pretty
+                  (do (set pos (call w_fst_indent op pos depth)))
+                  (do))
+                (call w_st64 (add fp (const u64 8)) (add nxt (const u64 1)))
+                (set child (call w_mut_child parent nxt))
+                (if isobj
+                  (do
+                    (set pos (call w_fst_mut_key op pos abase child
+                                 pretty alen)))
+                  (do))
+                (set cur child)
+                (set going (const bool false)))
+              (do
+                (set depth (sub depth (const u64 1)))
+                (if pretty
+                  (do (set pos (call w_fst_indent op pos depth)))
+                  (do))
+                (if isobj
+                  (do (call w_st8 (add op pos) (const u32 125)))
+                  (do (call w_st8 (add op pos) (const u32 93))))
+                (set pos (add pos (const u64 1)))))))))
+    (bytes.free bufh)
+    (return (cast wrap i64 pos)))
+
   (fn w_mut_write_handle
     (doc "serialize a mutable DOM document to caller buffer with write_into semantics")
     (params (doc_h i64) (flags u32) (out_addr u64) (cap u64) (out_len_addr u64))
@@ -3679,6 +3915,48 @@
     (if (ne (band flags (const u32 577)) (const u32 0))
       (do (set est (add est (mul ncnt (const u64 16))))) (do))
     (if (gt est (const u64 1073741824)) (do (return (const i64 -2))) (do))
+    (let ffast (const bool false))
+    (let fdlim (const u64 0))
+    (if (and (ne out_addr (const u64 0))
+             (or (eq flags (const u32 0)) (eq flags (const u32 64))))
+      (do
+        (let cbase (add (add (mul slen (const u64 6))
+                             (mul ncnt (const u64 48)))
+                        (const u64 1120)))
+        (let flines (add (mul ncnt (const u64 2)) (const u64 2)))
+        (if (eq flags (const u32 0))
+          (do
+            (if (ge cap cbase)
+              (do (set fdlim (const u64 128)) (set ffast (const bool true)))
+              (do)))
+          (do
+            (if (ge cap cbase)
+              (do
+                (let budget (sub cap cbase))
+                (let per (match (div budget flines) (ok q) q (err) (const u64 0)))
+                (if (gt per (const u64 2))
+                  (do
+                    (set fdlim (match (div (sub per (const u64 1)) (const u64 2))
+                                       (ok q) q (err) (const u64 0)))
+                    (if (gt fdlim (const u64 0))
+                      (do (set ffast (const bool true)))
+                      (do)))
+                  (do)))
+              (do)))))
+      (do))
+    (if ffast
+      (do
+        (let mfn (call w_fast_mut_write dd out_addr flags fdlim))
+        (if (ge mfn (const i64 0))
+          (do
+            (let mnlen (cast wrap u64 mfn))
+            (if (gt cap mnlen)
+              (do (call w_st8 (add out_addr mnlen) (const u32 0)))
+              (do))
+            (call w_rs out_len_addr (const u64 0) mnlen)
+            (return (const i64 0)))
+          (do)))
+      (do))
     (let h (const i64 0))
     (if (and (eq (band flags (const u32 38)) (const u32 0))
              (and (eq (band flags (const u32 577)) (const u32 0))
