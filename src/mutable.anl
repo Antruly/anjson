@@ -18,28 +18,32 @@
   ;   72  overflow-children list head bytes handle (links via word 0)
   ;   80  allocated node count (for output size estimates)
   ;   88  magic 0x4D555444
+  ;   96  shared source prefix length (0 unless the arena owns the input)
   ;
-  ; Node layout (128 bytes, raw address is the i64 value handle):
+  ; Node layout (80 bytes, raw address is the i64 value handle):
   ;   0   doc metadata raw pointer
   ;   8   kind u32: 1 null, 2 bool, 3 uint, 4 sint, 5 real, 6 string,
   ;       7 array, 8 object
   ;   12  key length u32
   ;   16  key offset u32 (in doc string arena)
   ;   20  child count u32 (containers)
-  ;   24  payload u64 (bool/int bits or f64 bit pattern)
-  ;   32  string offset u32
-  ;   36  string length u32
-  ;   40  overflow children bytes handle id (0 if none)
-  ;   48  8 inline child value handles (u64 each)
-  ;   112 overflow children data address (slot 0 = child index 8)
-  ;   120 overflow capacity u32 (slots beyond inline 8)
-  ;   124 padding
+  ;   24  union: payload u64 (bool/int bits or f64 bit pattern) /
+  ;       string offset u32 at 24 + string length u32 at 28 /
+  ;       inline child 0 u64
+  ;   32  inline child 1 u64
+  ;   40  inline child 2 u64
+  ;   48  inline child 3 u64
+  ;   56  inline child 4 u64
+  ;   64  inline child 5 u64
+  ;   72  overflow children bytes handle id (0 if none; child index 6 is
+  ;       the first overflow slot and its data is load(handle, 0) + 8)
   ;
-  ; Node chunks hold an 8-byte link followed by 128-byte nodes; the first
+  ; Node chunks hold an 8-byte link followed by 80-byte nodes; the first
   ; chunk holds 256 nodes and later chunks grow with the document up to 8192
-  ; nodes (about 1 MB).  Overflow child arrays are 8-byte link + cap*8 bytes.
-  ; All bytes-handle headers stay zero length; reserve() is preceded by
-  ; syncing the header length in use.
+  ; nodes (about 0.6 MB).  Overflow child arrays are 8-byte link + cap*8
+  ; bytes; their capacity is the bytes header capacity.  All bytes-handle
+  ; headers stay zero length; reserve() is preceded by syncing the header
+  ; length in use.
 
   (fn m_rl
     (private)
@@ -106,14 +110,14 @@
     (let end (call m_rl doc (const u64 24)))
     (let node (const u64 0))
     (if (or (eq free (const u64 0))
-            (gt (add free (const u64 128)) end))
+            (gt (add free (const u64 80)) end))
       (do
         ; Grow chunk capacity with the document: 256 nodes in the first chunk,
-        ; then one extra node slot per already allocated node up to 1 MB chunks.
+        ; then one extra node slot per already allocated node up to 8192 nodes.
         (let ncnt (call m_rl doc (const u64 80)))
         (let slots (if (lt ncnt (const u64 256)) (const u64 256)
                        (if (gt ncnt (const u64 8192)) (const u64 8192) ncnt)))
-        (let csize (add (const u64 8) (shl slots (const u64 7))))
+        (let csize (add (const u64 8) (mul slots (const u64 80))))
         (let ch (bytes.new csize))
         (if (le ch (const i64 0)) (do (return (const u64 0))) (do))
         (let data (bytes.data_addr ch))
@@ -122,20 +126,19 @@
         (call m_rs data (const u64 0) (call m_rl doc (const u64 32)))
         (call m_rs doc (const u64 32) (cast wrap u64 ch))
         (set node (add data (const u64 8)))
-        (call m_rs doc (const u64 16) (add node (const u64 128)))
+        (call m_rs doc (const u64 16) (add node (const u64 80)))
         (call m_rs doc (const u64 24) (add data csize)))
       (do
         (set node free)
-        (call m_rs doc (const u64 16) (add free (const u64 128)))))
+        (call m_rs doc (const u64 16) (add free (const u64 80)))))
     (call m_rs doc (const u64 80) (add (call m_rl doc (const u64 80)) (const u64 1)))
     (call m_rs node (const u64 0) doc)
+    ; kind at 8, key length zero at 12; key offset and child count zero at 16..23
     (call m_rs node (const u64 8) (cast wrap u64 kind))
     (call m_rs node (const u64 16) (const u64 0))
     (call m_rs node (const u64 24) (const u64 0))
-    (call m_rs node (const u64 32) (const u64 0))
-    (call m_rs node (const u64 40) (const u64 0))
-    (call m_rs node (const u64 112) (const u64 0))
-    (call m_rs node (const u64 120) (const u64 0))
+    (if (gt kind (const u32 6))
+      (do (call m_rs node (const u64 72) (const u64 0))) (do))
     (return node))
 
   (fn mut_doc_new
@@ -161,6 +164,7 @@
     (call m_rs ma (const u64 72) (const u64 0))
     (call m_rs ma (const u64 80) (const u64 0))
     (call m_rs ma (const u64 88) (const u64 1297437764))
+    (call m_rs ma (const u64 96) (const u64 0))
     (return (cast wrap i64 ma)))
 
   (fn mut_doc_free
@@ -300,6 +304,22 @@
     (let dst (add (call m_rl doc (const u64 48)) off))
     (let sbase (vec.data_addr_u32 sh))
     (let i (const u64 0))
+    (while (le (add i (const u64 8)) len)
+      (do
+        (let a (add sbase (shl (add base i) (const u64 2))))
+        (let w0 (call m_rl a (const u64 0)))
+        (let w1 (call m_rl a (const u64 8)))
+        (let w2 (call m_rl a (const u64 16)))
+        (let w3 (call m_rl a (const u64 24)))
+        (let t0 (band (bor w0 (shr w0 (const u64 24))) (const u64 65535)))
+        (let t1 (band (bor w1 (shr w1 (const u64 24))) (const u64 65535)))
+        (let t2 (band (bor w2 (shr w2 (const u64 24))) (const u64 65535)))
+        (let t3 (band (bor w3 (shr w3 (const u64 24))) (const u64 65535)))
+        (let x (bor t0 (bor (shl t1 (const u64 16))
+                            (bor (shl t2 (const u64 32))
+                                 (shl t3 (const u64 48))))))
+        (call m_rs dst i x)
+        (set i (add i (const u64 8)))))
     (while (lt i len)
       (do
         (let v (call m_ld32 (add sbase (shl (add base i) (const u64 2))) (const u64 0)))
@@ -360,8 +380,8 @@
     (if (lt off (const i64 0)) (do (return (const i64 0))) (do))
     (let n (call m_alloc_node d (const u32 6)))
     (if (eq n (const u64 0)) (do (return (const i64 0))) (do))
-    (call m_st32 n (const u64 32) (cast wrap u32 off))
-    (call m_st32 n (const u64 36) (cast wrap u32 len))
+    (call m_st32 n (const u64 24) (cast wrap u32 off))
+    (call m_st32 n (const u64 28) (cast wrap u32 len))
     (return (cast wrap i64 n)))
 
   (fn mut_new_obj
@@ -378,11 +398,13 @@
     (private)
     (inline)
     (params (n u64) (idx u64)) (ret u64) (effects alloc)
-    (if (lt idx (const u64 8))
-      (do (return (add n (add (const u64 48) (shl idx (const u64 3))))))
+    (if (lt idx (const u64 6))
+      (do (return (add n (add (const u64 24) (shl idx (const u64 3))))))
       (do))
-    (return (add (call m_rl n (const u64 112))
-                 (shl (sub idx (const u64 8)) (const u64 3)))))
+    (let eh (call m_rl n (const u64 72)))
+    (let ed (call m_rl eh (const u64 0)))
+    (return (add (add ed (const u64 8))
+                 (shl (sub idx (const u64 6)) (const u64 3)))))
 
   (fn m_get_child
     (private)
@@ -413,10 +435,16 @@
   (fn m_ensure_ext
     (private)
     (params (n u64) (need u64)) (ret i64) (effects alloc)
-    ; need = total children required; returns -1 on failure
-    (if (le need (const u64 8)) (do (return (const i64 0))) (do))
-    (let extra (sub need (const u64 8)))
-    (let cap (cast wrap u64 (call m_ld32 n (const u64 120))))
+    ; need = total children required; returns -1 on failure.  Overflow
+    ; capacity is the bytes handle capacity minus the 8-byte link word.
+    (if (le need (const u64 6)) (do (return (const i64 0))) (do))
+    (let extra (sub need (const u64 6)))
+    (let eh (cast wrap i64 (call m_rl n (const u64 72))))
+    (let cap (const u64 0))
+    (if (ne eh (const i64 0))
+      (do (set cap (shr (sub (call m_rl (cast wrap u64 eh) (const u64 16))
+                              (const u64 8)) (const u64 3))))
+      (do))
     (if (le extra cap) (do (return (const i64 0))) (do))
     (let doc (call m_node_doc n))
     (let newcap (if (lt cap (const u64 8)) (const u64 8) cap))
@@ -425,7 +453,6 @@
         (if (gt newcap (const u64 4611686018427387904))
           (do (return (const i64 -1))) (do))
         (set newcap (mul newcap (const u64 2)))))
-    (let eh (cast wrap i64 (call m_rl n (const u64 40))))
     (if (eq eh (const i64 0))
       (do
         (let nh (bytes.new (add (const u64 8) (shl newcap (const u64 3)))))
@@ -435,18 +462,13 @@
           (do (bytes.free nh) (return (const i64 -1))) (do))
         (call m_rs nd (const u64 0) (call m_rl doc (const u64 72)))
         (call m_rs doc (const u64 72) (cast wrap u64 nh))
-        (call m_rs n (const u64 40) (cast wrap u64 nh))
-        (call m_rs n (const u64 112) (add nd (const u64 8)))
-        (call m_st32 n (const u64 120) (cast wrap u32 newcap))
+        (call m_rs n (const u64 72) (cast wrap u64 nh))
         (return (const i64 0)))
       (do))
     (let oldbytes (add (const u64 8) (shl cap (const u64 3))))
     (call m_rs (cast wrap u64 eh) (const u64 8) oldbytes)
     (if (not (bytes.reserve eh (add (const u64 8) (shl newcap (const u64 3)))))
       (do (return (const i64 -1))) (do))
-    (let ed (bytes.data_addr eh))
-    (call m_rs n (const u64 112) (add ed (const u64 8)))
-    (call m_st32 n (const u64 120) (cast wrap u32 newcap))
     (return (const i64 0)))
 
   (fn m_push_child
@@ -714,7 +736,7 @@
     (let n (cast wrap u64 val))
     (let k (call m_ld32 n (const u64 8)))
     (if (eq k (const u32 6))
-      (do (return (cast wrap i64 (call m_ld32 n (const u64 36))))) (do))
+      (do (return (cast wrap i64 (call m_ld32 n (const u64 28))))) (do))
     (if (or (eq k (const u32 7)) (eq k (const u32 8)))
       (do (return (cast wrap i64 (call m_child_count n)))) (do))
     (if (or (eq k (const u32 1)) (eq k (const u32 2)))
@@ -791,8 +813,8 @@
     (if (lt so (const i64 0)) (do (return so)) (do))
     (let n (call m_alloc_node ma (const u32 6)))
     (if (eq n (const u64 0)) (do (return (const i64 -1))) (do))
-    (call m_st32 n (const u64 32) (cast wrap u32 so))
-    (call m_st32 n (const u64 36) (cast wrap u32 slen))
+    (call m_st32 n (const u64 24) (cast wrap u32 so))
+    (call m_st32 n (const u64 28) (cast wrap u32 slen))
     (let g (call m_key_store n kaddr klen))
     (if (ne g (const i64 0)) (do (return g)) (do))
     (let i (const u64 0))
@@ -824,8 +846,8 @@
     (if (lt so (const i64 0)) (do (return so)) (do))
     (let n (call m_alloc_node ma (const u32 6)))
     (if (eq n (const u64 0)) (do (return (const i64 -1))) (do))
-    (call m_st32 n (const u64 32) (cast wrap u32 so))
-    (call m_st32 n (const u64 36) (cast wrap u32 slen))
+    (call m_st32 n (const u64 24) (cast wrap u32 so))
+    (call m_st32 n (const u64 28) (cast wrap u32 slen))
     (let g (call m_key_store n kaddr klen))
     (if (ne g (const i64 0)) (do (return g)) (do))
     (return (call m_push_child o n)))
@@ -914,8 +936,8 @@
     (if (lt so (const i64 0)) (do (return so)) (do))
     (let n (call m_alloc_node ma (const u32 6)))
     (if (eq n (const u64 0)) (do (return (const i64 -1))) (do))
-    (call m_st32 n (const u64 32) (cast wrap u32 so))
-    (call m_st32 n (const u64 36) (cast wrap u32 slen))
+    (call m_st32 n (const u64 24) (cast wrap u32 so))
+    (call m_st32 n (const u64 28) (cast wrap u32 slen))
     (return (call m_push_child a n)))
 
   (fn mut_arr_add_container
@@ -1038,7 +1060,7 @@
     (if (ne (call m_ld32 n (const u64 8)) (const u32 6))
       (do (return (const i64 -3))) (do))
     (let doc (call m_node_doc n))
-    (let len (cast wrap u64 (call m_ld32 n (const u64 36))))
+    (let len (cast wrap u64 (call m_ld32 n (const u64 28))))
     (if (eq out_addr (const u64 0))
       (do
         (if (eq len (const u64 0)) (do (return (const i64 0))) (do))
@@ -1049,7 +1071,7 @@
         (call m_rs out_len_addr (const u64 0) len)
         (return (const i64 -5))) (do))
     (let src (add (call m_rl doc (const u64 48))
-                  (cast wrap u64 (call m_ld32 n (const u64 32)))))
+                  (cast wrap u64 (call m_ld32 n (const u64 24)))))
     (let i (const u64 0))
     (while (le (add i (const u64 8)) len)
       (do
@@ -1072,8 +1094,8 @@
     (let kind (call m_ld32 src (const u64 8)))
     (if (eq kind (const u32 6))
       (do
-        (let soff (cast wrap u64 (call m_ld32 src (const u64 32))))
-        (let slen (cast wrap u64 (call m_ld32 src (const u64 36))))
+        (let soff (cast wrap u64 (call m_ld32 src (const u64 24))))
+        (let slen (cast wrap u64 (call m_ld32 src (const u64 28))))
         (let off (const i64 0))
         (if (eq sd dst_doc)
           (do (set off (call mut_append_arena dst_doc soff slen)))
@@ -1083,8 +1105,8 @@
         (if (lt off (const i64 0)) (do (return (const u64 0))) (do))
         (let n (call m_alloc_node dst_doc (const u32 6)))
         (if (eq n (const u64 0)) (do (return (const u64 0))) (do))
-        (call m_st32 n (const u64 32) (cast wrap u32 off))
-        (call m_st32 n (const u64 36) (cast wrap u32 slen))
+        (call m_st32 n (const u64 24) (cast wrap u32 off))
+        (call m_st32 n (const u64 28) (cast wrap u32 slen))
         ; copy key
         (let klen (cast wrap u64 (call m_ld32 src (const u64 12))))
         (if (gt klen (const u64 0))
@@ -1477,6 +1499,7 @@
     (let w2 (call m_ld32 na (const u64 8)))
     (let w3 (call m_ld32 na (const u64 12)))
     (let kind (band w0 (const u32 7)))
+    (let shared (call m_rl doc (const u64 96)))
     (let node (const u64 0))
     (if (eq kind (const u32 1))
       (do (set node (call m_alloc_node doc (const u32 1)))) (do))
@@ -1523,12 +1546,15 @@
                 (let base (cast wrap u64 (band w2 (const u32 2147483647))))
                 (set soff (call mut_append_vec32 doc sh base slen)))))
           (do
-            (set soff (call mut_append_str doc src (cast wrap u64 w2) slen))))
+            (if (and (gt shared (const u64 0))
+                     (le (add (cast wrap u64 w2) slen) shared))
+              (do (set soff (cast wrap i64 w2)))
+              (do (set soff (call mut_append_str doc src (cast wrap u64 w2) slen))))))
         (if (lt soff (const i64 0)) (do (return (const u64 0))) (do))
         (set node (call m_alloc_node doc (const u32 6)))
         (if (eq node (const u64 0)) (do (return (const u64 0))) (do))
-        (call m_st32 node (const u64 32) (cast wrap u32 soff))
-        (call m_st32 node (const u64 36) (cast wrap u32 slen))) (do))
+        (call m_st32 node (const u64 24) (cast wrap u32 soff))
+        (call m_st32 node (const u64 28) (cast wrap u32 slen))) (do))
     (if (eq kind (const u32 6))
       (do
         (set node (call m_alloc_node doc (const u32 7)))
@@ -1570,7 +1596,11 @@
             (if (eq kl2 (const u64 0))
               (do (set koff2 (const i64 0)))
               (do
-                (set koff2 (call mut_append_str doc src (cast wrap u64 koff) kl2))))))))
+                (if (and (gt shared (const u64 0))
+                         (le (add (cast wrap u64 koff) kl2) shared))
+                  (do (set koff2 (cast wrap i64 koff)))
+                  (do
+                    (set koff2 (call mut_append_str doc src (cast wrap u64 koff) kl2))))))))))
     (if (gt klen (const u64 0))
       (do
         (if (lt koff2 (const i64 0)) (do (return (const u64 0))) (do))
@@ -1582,11 +1612,29 @@
   (fn mut_from_dom
     (doc "build a mutable document by copying a parsed read-only DOM handle")
     (params (dom_h i64)) (ret i64) (effects alloc)
-    (if (le dom_h (const i64 0)) (do (return (const i64 0))) (do))
+    (return (call m_from_dom dom_h (const i64 0) (const u64 0))))
+
+  (fn mut_from_dom_owned
+    (doc "build a mutable document sharing a copied input buffer as its string arena")
+    (params (dom_h i64) (arena_h i64) (used u64)) (ret i64) (effects alloc)
+    (return (call m_from_dom dom_h arena_h used)))
+
+  (fn m_from_dom
+    (private)
+    (params (dom_h i64) (arena_h i64) (used u64)) (ret i64) (effects alloc)
+    (if (le dom_h (const i64 0))
+      (do
+        (if (gt arena_h (const i64 0)) (do (bytes.free arena_h)) (do))
+        (return (const i64 0))) (do))
     (if (ne (vec.get_u32 dom_h (const u64 0) (const u32 0)) (const u32 1245990733))
-      (do (return (const i64 0))) (do))
+      (do
+        (if (gt arena_h (const i64 0)) (do (bytes.free arena_h)) (do))
+        (return (const i64 0))) (do))
     (let data (vec.data_addr_u32 dom_h))
-    (if (eq data (const u64 0)) (do (return (const i64 0))) (do))
+    (if (eq data (const u64 0))
+      (do
+        (if (gt arena_h (const i64 0)) (do (bytes.free arena_h)) (do))
+        (return (const i64 0))) (do))
     (let nbase (add data (const u64 48)))
     (let src_lo (call m_ld32 data (const u64 4)))
     (let src_hi (call m_ld32 data (const u64 8)))
@@ -1594,18 +1642,36 @@
     (let pin_lo (call m_ld32 data (const u64 24)))
     (let pin_hi (call m_ld32 data (const u64 28)))
     (let pid (cast wrap i64 (bor (cast wrap u64 pin_lo) (shl (cast wrap u64 pin_hi) (const u64 32)))))
-    (if (le pid (const i64 0)) (do (return (const i64 0))) (do))
+    (if (le pid (const i64 0))
+      (do
+        (if (gt arena_h (const i64 0)) (do (bytes.free arena_h)) (do))
+        (return (const i64 0))) (do))
     (let src (str.pinned pid))
     (let root (call m_ld32 data (const u64 16)))
     (let md (call mut_doc_new))
-    (if (le md (const i64 0)) (do (return (const i64 0))) (do))
+    (if (le md (const i64 0))
+      (do
+        (if (gt arena_h (const i64 0)) (do (bytes.free arena_h)) (do))
+        (return (const i64 0))) (do))
+    (let dd (cast wrap u64 md))
+    (if (gt arena_h (const i64 0))
+      (do
+        (let oldsh (cast wrap i64 (call m_rl dd (const u64 40))))
+        (if (gt oldsh (const i64 0)) (do (bytes.free oldsh)) (do))
+        (let ah (cast wrap u64 arena_h))
+        (call m_rs dd (const u64 40) ah)
+        (call m_rs dd (const u64 48) (call m_rl ah (const u64 0)))
+        (call m_rs dd (const u64 56) used)
+        (call m_rs dd (const u64 64) (call m_rl ah (const u64 16)))
+        (call m_rs dd (const u64 96) used)
+        (call m_rs ah (const u64 8) used))
+      (do))
     (let hsb (bytes.new (const u64 304)))
     (if (le hsb (const i64 0))
       (do (call mut_doc_free md) (return (const i64 0))) (do))
     (let hsrc (bytes.data_addr hsb))
     (call m_rs hsrc (const u64 192) (const u64 18446744073709551615))
     (call m_rs hsrc (const u64 224) (const u64 18446744073709551615))
-    (let dd (cast wrap u64 md))
     (let mroot (call m_dom_clone_node dd nbase sh src (cast wrap u64 root) hsrc))
     (if (eq mroot (const u64 0))
       (do (bytes.free hsb) (call mut_doc_free md) (return (const i64 0))) (do))
@@ -1675,9 +1741,9 @@
           (do (set fail (const bool true)) (set done (const bool true)) (continue))
           (do))
         (let pcnt (cast wrap u64 (call m_ld32 parent (const u64 20))))
-        (if (lt pcnt (const u64 8))
+        (if (lt pcnt (const u64 6))
           (do
-            (call m_rs parent (add (const u64 48) (shl pcnt (const u64 3))) cnode)
+            (call m_rs parent (add (const u64 24) (shl pcnt (const u64 3))) cnode)
             (call m_st32 parent (const u64 20)
                   (cast wrap u32 (add pcnt (const u64 1))))
             (set pg (const i64 0)))

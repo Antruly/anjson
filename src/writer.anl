@@ -3445,10 +3445,11 @@
     (private)
     (inline)
     (params (node u64) (idx u64)) (ret u64) (effects alloc)
-    (if (lt idx (const u64 8))
-      (do (return (call w_rl node (add (const u64 48) (shl idx (const u64 3)))))) (do))
-    (return (call w_rl (call w_rl node (const u64 112))
-                       (shl (sub idx (const u64 8)) (const u64 3)))))
+    (if (lt idx (const u64 6))
+      (do (return (call w_rl node (add (const u64 24) (shl idx (const u64 3)))))) (do))
+    (let eh (call w_rl node (const u64 72)))
+    (return (call w_rl (add (call w_rl eh (const u64 0)) (const u64 8))
+                       (shl (sub idx (const u64 6)) (const u64 3)))))
 
   (fn w_mut_key
     (private)
@@ -3531,8 +3532,8 @@
         (return (call w_emit_f64_bits h bits))) (do))
     (if (eq kind (const u32 6))
       (do
-        (let sl (call raw_ld_u32_local (add node (const u64 36))))
-        (let so (call raw_ld_u32_local (add node (const u64 32))))
+        (let sl (call raw_ld_u32_local (add node (const u64 28))))
+        (let so (call raw_ld_u32_local (add node (const u64 24))))
         (let sv (call w_mut_str_view doc so sl))
         (return (call w_emit_str_view h sv (const bool true)))) (do))
     (return (const i64 -1)))
@@ -3863,9 +3864,9 @@
         (if (and (not done) (eq kind (const u64 6)))
           (do
             (set soff (cast wrap u64
-                       (call raw_ld_u32_local (add cur (const u64 32)))))
+                       (call raw_ld_u32_local (add cur (const u64 24)))))
             (set slen (cast wrap u64
-                       (call raw_ld_u32_local (add cur (const u64 36)))))
+                       (call raw_ld_u32_local (add cur (const u64 28)))))
             (set pos (call w_fst_str_raw op pos abase soff slen alen))
             (set done (const bool true)))
           (do))
@@ -3976,12 +3977,16 @@
     (if (gt est (const u64 1073741824)) (do (return (const i64 -2))) (do))
     (let ffast (const bool false))
     (let fdlim (const u64 0))
+    (let shared (call w_rl dd (const u64 96)))
+    (let outbound (if (gt shared (const u64 0))
+                      (add (add shared (mul (sub slen shared) (const u64 6)))
+                           (mul ncnt (const u64 26)))
+                      (add (mul slen (const u64 6))
+                           (mul ncnt (const u64 48)))))
     (if (and (ne out_addr (const u64 0))
              (or (eq flags (const u32 0)) (eq flags (const u32 64))))
       (do
-        (let cbase (add (add (mul slen (const u64 6))
-                             (mul ncnt (const u64 48)))
-                        (const u64 1120)))
+        (let cbase (add outbound (const u64 1120)))
         (let flines (add (mul ncnt (const u64 2)) (const u64 2)))
         (if (eq flags (const u32 0))
           (do
@@ -4021,8 +4026,7 @@
              (and (eq (band flags (const u32 577)) (const u32 0))
                   (ne out_addr (const u64 0))))
       (do
-        (let bound (add (add (mul slen (const u64 6)) (mul ncnt (const u64 48)))
-                        (const u64 1024)))
+        (let bound (add outbound (const u64 1024)))
         (if (ge cap bound)
           (do (set h (call w_new_borrowed out_addr cap)))
           (do)))
