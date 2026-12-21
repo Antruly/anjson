@@ -356,6 +356,8 @@ byte-identical between anjson and yyjson.  The slow `(1,3)` pair is included.
 | `results/evidence_baseline_samples.csv` | 5,250 raw round rows (corpus, workload, config, pass, round, sums, checksums, output length/hash) | `2e89f66751bc194c8512d947fdc3c00747dae4c21bfdccd7fdcac225538925a2` |
 | `results/suites_baseline.json` | Suite tree verification and per-file/aggregate audit counts and mismatch details | `02168c75bd386592192a22e02d718b68368ca94c3e7006c4e670f2d1b33fbc49` |
 | `results/json_builder_baseline.json` | Existing builder benchmark raw rounds and output checks | `6c8bc443b40df5b5769ba2ad99b51eaeef36990d1e33976bf000379d365820cf` |
+| `results/evidence_writer_mutable.json` | Writer/mutable evidence: method, per-corpus iters, 3 configs, 4 workloads, min/median/p10/p90, raw per-round samples, output hashes/checks, anomalies | `7ea369218182ec99145a24d116f7b8cb1240bbc4be14ff64c79e9d5c96c57765` |
+| `results/evidence_writer_mutable_samples.csv` | 5,805 raw round rows for doc_write compact/pretty, mutable parse/modify, and synthetic mutable build | `00ac28f90c25e20af9440eaf7708e06014dcdd5828aa606ed800abf329ee1def` |
 
 Make targets added: `make fetch-corpora`, `make evidence-suites`,
 `make bench-evidence` (in addition to existing targets).  `make check` (including
@@ -399,11 +401,11 @@ the new AnLang writer driver) passed.
 
 ## 9. Limitations, pending and unresolved items
 
-- anjson pending C ABI features on this branch: INSITU read, pool allocator,
-  parse flags, pretty writer, DOM fresh-writer, mutable DOM, pointer and
-  iterator; symbol probes are recorded in the JSON (`matched_symbols` empty for
-  pending entries).  AnLang module-level `minify_or`/`pretty_or` are measured;
-  module-level pointer helpers are unit-tested but not timed per corpus.
+- anjson C ABI now includes the parsed-DOM writer, mutable DOM and pretty
+  writer (see section 10); still pending on this branch: INSITU read, pool
+  allocator, parse flags, a read-only DOM iterator and C ABI pointer helpers.
+  AnLang module-level `minify_or`/`pretty_or` are measured; module-level
+  pointer helpers are unit-tested but not timed per corpus.
 - yyjson 0.13.0 flags/mutable/pointer/iterator exist upstream but are not
   benchmarked here because there is no anjson counterpart; yyjson LTO/INSITU/
   pool rows are the reference configurations requested by the matrix.
@@ -422,3 +424,117 @@ the new AnLang writer driver) passed.
 - Download exclusions and mirror workarounds are listed in section 3; the
   exact manifest and fetch script make any missing item reproducible when
   network access permits.
+
+
+## 10. Parsed-DOM writer and mutable DOM evidence (writer/mutable round)
+
+Method and scope added after the baseline ledger above.  Commit
+`a0b6306671f3b2dc80fb228a91b9b636772e565a` (branch `feat/dom-writer`); the
+same manifest, SHA-256 verification, corpora, per-corpus manifest iteration
+counts and 3-pass x 15-round protocol are used.  Command:
+
+```sh
+ulimit -v 2000000
+python3 tests/bench/bench_evidence.py --writer-mutable --passes 3 --rounds 15 \
+  --json-out results/evidence_writer_mutable.json \
+  --csv-out results/evidence_writer_mutable_samples.csv
+```
+
+- Configurations: `anjson-capi-baseline` (`anlangc build --shared`), 
+  `anjson-capi-native` (`--cpu native`) and `yyjson-native`
+  (`clang -O3 -march=native`). Drivers: `clang -O3 -march=native`; pinned
+  CPU 0. Each configuration/corpus/workload has 3 x 15 = 45 round samples;
+  odd passes reverse configuration order. min/median/p10/p90 and raw samples
+  are in the JSON/CSV.
+- Workloads (identical loads and settings for both libraries):
+  - `doc_write_compact`: parse + `anjson_doc_write(flags=0)` vs parse +
+    `yyjson_write(flags=0)`; parse and write timed separately.
+  - `doc_write_pretty`: same with `ANJSON_WRITE_PRETTY_TWO_SPACES` (bit 6) vs
+    `YYJSON_WRITE_PRETTY_TWO_SPACES`.
+  - `mut_parse_modify`: parse into mutable DOM (`anjson_mut_parse` vs
+    `yyjson_read_opts` + `yyjson_doc_mut_copy`) + identical root probe
+    modification (append nested object with int/string/array; array
+    set/insert/remove) + compact write + free.  Existing object keys are not
+    replaced because the two libraries' `put` ordering differs; new-probe
+    calls use `obj_add`/`yyjson_mut_obj_add` with `doc`-copied strings.
+  - `mut_build`: synthetic `/json`-shaped 50-key mixed-type object built with
+    the same API calls, modified (remove/re-add key, array replace/append/
+    insert, nested add, tail string), written compactly and freed; 200
+    iterations/round, 20 warmup, strings precomputed outside the timed loop.
+- Every round checks output length and FNV-1a-64; each backend's outputs are
+  compared across profiles and against the other library.  All 12 real
+  corpora (3 standard + 9 representative) and both stress fixtures matched
+  byte-for-byte on all four workloads (`anomalies: 0`).
+- Host load at start `[8.0, 8.14, 8.2]`, at end `[7.73, 8.22, 8.26]` (high
+  background load; absolute times drift).  Library/source SHA-256:
+  `libanjson.so` `e7758ea58854f08ab1b8cd5a2319ebd41accc7455c6c1014c918a518fd13f762`,
+  `libanjson_native.so` `f05e885c860462f43f6b0fa038ca305b11be7ae99be510faf6bee3f4bedcd5a8`,
+  `yyjson.c` `21d00e51fa0bed0b00d39961452d848339cd04a08e11bb77733362855942bcfa`,
+  `yyjson.h` `6ac4480073ffab1f7ddc986dce4861c46801bc82a29e96975f4ce0f1c0cd8b4a`.
+
+### Median results (µs/op for writer/mutable parse rows; ratios = anjson native / yyjson native)
+
+| corpus | class | iters | compact an/yy write µs | compact w / p+w ratio | pretty an/yy write µs | pretty w / p+w ratio | mut build / write / total ratio | output equal |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | :---: |
+| `twitter` | standard | 15 | 342.1 / 404.5 | 0.846x / 0.779x | 450.5 / 577.8 | 0.780x / 0.769x | 0.902x / 3.771x / 1.348x | yes |
+| `citm` | standard | 8 | 629.6 / 503.0 | 1.252x / 0.776x | 971.7 / 1117.3 | 0.870x / 0.722x | 0.800x / 2.767x / 1.088x | yes |
+| `canada` | standard | 5 | 18489.9 / 6764.8 | 2.733x / 1.781x | 20518.7 / 12720.6 | 1.613x / 1.120x | 2.885x / 1.451x / 2.313x | yes |
+| `github_openapi` | representative | 1 | 18741.9 / 18046.3 | 1.039x / 1.151x | 28392.6 / 31361.9 | 0.905x / 1.062x | 0.923x / 2.770x / 1.496x | yes |
+| `npm_react` | representative | 2 | 13394.5 / 6025.1 | 2.223x / 2.628x | 16737.6 / 18177.6 | 0.921x / 0.794x | 0.825x / 3.881x / 1.459x | yes |
+| `npm_typescript` | representative | 1 | 30963.4 / 13438.3 | 2.304x / 1.313x | 20990.2 / 13306.5 | 1.577x / 1.632x | 0.848x / 1.813x / 2.539x | yes |
+| `npm_webpack` | representative | 2 | 5016.0 / 4747.9 | 1.056x / 0.811x | 6080.6 / 3699.9 | 1.643x / 1.493x | 0.857x / 3.454x / 1.550x | yes |
+| `npm_cli_package_lock` | representative | 10 | 590.6 / 897.0 | 0.658x / 0.619x | 781.8 / 1106.3 | 0.707x / 0.646x | 1.424x / 3.919x / 1.784x | yes |
+| `geojson_geo_countries` | representative | 1 | 28576.6 / 29506.2 | 0.968x / 0.905x | 44602.0 / 59698.2 | 0.747x / 0.785x | 3.102x / 1.783x / 3.773x | yes |
+| `natural_earth_places` | representative | 3 | 4630.7 / 4445.3 | 1.042x / 1.028x | 5857.7 / 6721.2 | 0.872x / 0.776x | 1.052x / 2.607x / 1.426x | yes |
+| `vega_flights` | representative | 10 | 1145.9 / 863.2 | 1.327x / 0.946x | 1520.2 / 915.4 | 1.661x / 1.578x | 1.788x / 3.371x / 2.011x | yes |
+| `gemoji_emoji` | representative | 10 | 320.1 / 363.0 | 0.882x / 0.839x | 466.6 / 538.8 | 0.866x / 0.836x | 1.712x / 2.374x / 1.842x | yes |
+| `34k` | stress | 200 | 57.8 / 38.9 | 1.484x / 1.159x | 82.2 / 70.2 | 1.170x / 1.034x | 1.225x / 3.288x / 1.588x | yes |
+| `5m` | stress | 5 | 1177.0 / 760.7 | 1.547x / 0.753x | 1088.7 / 687.9 | 1.583x / 0.701x | 0.829x / 3.991x / 1.439x | yes |
+
+Synthetic mutable build (`mut_build`, median ns/op; output 834 bytes, FNV
+`12076676918456038254`, all configs byte-identical): anjson baseline
+build/write/total `2252.8 / 2665.1 / 5016.5`; anjson native
+`2349.1 / 2408.7 / 4877.5`; yyjson native `1677.2 / 841.7 / 2645.9`.
+
+### Findings (measured, not adjusted)
+
+- **Byte parity:** all output comparisons passed (0 anomalies) for parsed-DOM
+  writer compact/pretty, mutable parse/modify/write and synthetic mutable
+  build; hashes are identical across anjson profiles and yyjson.
+- **Parsed-DOM writer:** the `<= 0.769x` target was not met on most corpora.
+  Compact write+native ratios on the 12 real corpora ranged from 0.619x
+  (`npm_cli_package_lock` parse+write) to 2.733x (`canada` write); pretty
+  ratios were generally better (e.g. `citm` p+w 0.722x, `npm_cli` 0.646x,
+  `geojson` write 0.747x, `natural_earth` p+w 0.776x) because yyjson pays more
+  for indentation, but `canada` (1.613x write), `npm_typescript` (1.577x) and
+  `npm_webpack` (1.643x) remain well above target.  Root causes: (1) the
+  read-only DOM stores real tokens as source offsets rather than binary64, so
+  the writer reparses tokens and formats shortest decimals; the canonical
+  <=15-digit fixed-point fast path removes that cost for most coordinates in
+  `geojson_geo_countries`/`natural_earth_places`, but `canada` is 90%+
+  17-digit tokens that must round-trip through binary64; (2) the AnLang
+  traversal/string-copy state machine emits more instructions per node/string
+  than yyjson's C inline writer; `github_openapi`/`npm_react`/`npm_typescript`
+  show both writer and parse+write gaps.  `npm_cli_package_lock` and parts of
+  pretty/5m stress are at or near target; no corpus was modified or re-run to
+  select favourable rounds.
+- **Mutable DOM:** build phase is close or faster for string-heavy corpora
+  (0.800x `citm` to 0.923x `github_openapi`; 1.4x for `npm_cli`, 1.7x
+  `gemoji`), but 2.89x/3.10x slower on real-heavy `canada`/`geojson` because
+  `anjson_mut_parse` clones the parsed DOM and calls `str.parse_f64_or` per
+  real value.  Mutable write is 1.45x–3.99x slower everywhere (e.g. `twitter`
+  3.77x, `npm_webpack` 3.45x, `vega_flights` 3.37x): the mutable writer walks
+  128-byte pointer-chased nodes, re-validates/escapes arena strings, and
+  builds a writer sink/meta state, while yyjson's inline mutable writer
+  writes 16-byte nodes directly in C.  The synthetic 50-key mutable build
+  mirrors this: write 2408.7 vs 841.7 ns (2.86x), build 2349.1 vs 1677.2 ns
+  (1.40x), total 4877.5 vs 2645.9 ns (1.84x).  The mutable target `<=0.769x`
+  is not met; outputs are byte-identical.
+- **Limitations:** host load was ~8 during the run; 34k/5m rows are generated
+  stress fixtures excluded from representative claims.  The mutable parse
+  comparison uses `yyjson_read_opts` + `yyjson_doc_mut_copy` because yyjson
+  has no direct mutable parse entry; anjson writes into caller buffers while
+  `yyjson_mut_write` allocates its output, which is included in write timing
+  and output-free timing columns.  The mutable probe appends a new subtree
+  rather than replacing existing keys because `put` ordering differs between
+  libraries.

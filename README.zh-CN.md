@@ -43,6 +43,13 @@ anjson 在单个无依赖 AnLang 模块 `src/anjson.anl` 中实现了完整的�
   转义）、完整 64 位整数、与 yyjson 一致的有限浮点格式、粘性状态错误、可复用 reset
   缓冲，以及零拷贝 `data()`/`len()` 或 `write_into()` 输出。见
   [`docs/JSON_BUILDER.md`](docs/JSON_BUILDER.md)。
+- **解析 DOM / 可变 DOM 写入器**：`src/writer.anl`、`src/mutable.anl` 与 C ABI
+  提供 `anjson_doc_write`（解析 DOM 转 JSON，支持 yyjson 0.13.0 flags：紧凑、
+  2/4 空格/tab 缩进、Unicode/斜杠转义、小写十六进制、结尾换行、inf/nan 处理）
+  及可变 DOM（`anjson_mut_*`：对象/数组、构造、查询/put/add/remove/insert/set、
+  深拷贝、`anjson_mut_parse` 与 `anjson_mut_write`）。与 `yyjson_write` /
+  `yyjson_mut_write` 的字节一致性已在标准与证据语料、随机小数与浮点边界上校验；
+  见 [`docs/C_API.md`](docs/C_API.md)。
 - **JSON Pointer**：`pointer_escape`、`pointer_unescape_or`、`pointer_join_or`
   实现 RFC 6901 令牌处理与严格 fallback 语义。
 - **语义一致性门禁**：`tests/json_native_parity.py` 对完整 113 用例、2000/10000 层
@@ -59,9 +66,12 @@ make build                 # 构建 smoke 程序
 make lib                   # 构建 C ABI 动态库（build/libanjson.so）
 make capi-test             # 运行 C ABI 的 ctypes 与 C11 smoke 测试
 make builder-test          # 运行 JSON builder 的 ctypes 与 C11 smoke 测试
+make doc-writer-test       # 运行解析 DOM 写入器 ctypes/C11 smoke 与语料字节 parity
+make mutable-test          # 运行可变 DOM ctypes/C11 smoke 测试
+make mutable-diff-test     # 运行可变 DOM 对 yyjson 的差分输出测试
 make yyjson-compat         # 构建 yyjson 兼容子集动态库（build/libanjson_yyjson.so）
 make yyjson-compat-test    # 运行 yyjson 兼容子集 C11 smoke 与符号检查
-make test                  # check/build + parity（113 用例）+ smoke + capi-test + builder-test
+make test                  # check/build + parity（113 用例）+ smoke + C API/builder/writer/mutable 测试
 make bench                 # DOM/校验/查询/写入基准（yyjson 可选）
 make bench-cabi            # C ABI / FFI 开销基准（重建 lib；不加入 CI）
 make bench-json-builder    # HttpArena /json builder 基准对比 yyjson（docs/JSON_BUILDER.md）
@@ -296,6 +306,9 @@ Pre-1.0，仍在开发中。在 Linux x86_64 与固定 AnLang 工具链快照下
 113 用例原生/解释器一致性（`deep=2000/10000`、`reuse=1000`、ASan 泄漏检查）、转义/
 查询路径/写入/反转义/JSON Pointer smoke、C ABI 的 ctypes/C11 smoke
 （`make capi-test`）、JSON builder 的 ctypes/C11 smoke（`make builder-test`）、
+解析 DOM 写入器 ctypes/C11 smoke 与 42 项语料 parity（`make doc-writer-test`）、
+可变 DOM ctypes/C11 smoke 与 C11 yyjson_mut 差分校验（`make mutable-test`、
+`make mutable-diff-test`）、
 yyjson 兼容子集 C11 smoke（`make yyjson-compat-test`）、
 JSONTestSuite 一致性（318 文件：95 `y_`、188 `n_`、35 `i_`；
 `y_`/`n_` 全部通过，318/318 与原生 AnLang 模块一致，记录运行中 `i_` 与 yyjson 默认
@@ -311,6 +324,7 @@ harness。已知限制与编译器原语缺口见 [`docs/BENCHMARKS.md`](docs/BE
 - [`docs/JSON_BUILDER.md`](docs/JSON_BUILDER.md) — 原生 JSON builder/写入器 API、格式规则、限制与 HttpArena `/json` 基准。
 - [`docs/YYJSON_COMPAT.md`](docs/YYJSON_COMPAT.md) — yyjson 兼容子集、差异、归属与基准。
 - [`compat/yyjson/README.md`](compat/yyjson/README.md) — 兼容头/库用法与支持子集。
+- [`docs/EVIDENCE.md`](docs/EVIDENCE.md) — 第三方语料清单、证据 harness、基线结果与 writer/mutable 证据。
 - [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) — 基准输入、协议、结果与 C 对照配置。
 - [`docs/VALIDATION.md`](docs/VALIDATION.md) — 标准语料公平性基准、JSONTestSuite/深嵌套结果、fuzz 方法学与限制。
 - [`CONTRIBUTING.md`](CONTRIBUTING.md)、[`GOVERNANCE.md`](GOVERNANCE.md)、

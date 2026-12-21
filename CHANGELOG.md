@@ -16,6 +16,16 @@ Entries are generated from conventional commit subjects.
 
 ### Performance
 
+- Record the parsed-DOM writer and mutable DOM evidence run over the 12 real
+  corpora (3 passes x 15 rounds, 0 output mismatches): byte parity with
+  `yyjson_write`/`yyjson_mut_write` is complete, but the `<=0.769x` write and
+  mutable targets are only partly met (see `docs/EVIDENCE.md` section 10 for
+  full tables, measured gaps and root causes).
+- Add parsed-DOM writer fast paths: borrowed caller-buffer output, chunked
+  decimal parsing with an exact f64 division fast path, Schubfach formatting
+  for bit patterns, SWAR validated string copying, single-check key emission
+  and mutable compact borrowed output. Fixed binary-to-decimal formatting for
+  irregular powers of two (e.g. `2^64` now matches yyjson byte for byte).
 - Optimize the standard-corpus C API path: resolve pointer paths directly on
   the raw DOM arena, cache query prefixes per document, remove the old
   segment-table cache from the hot path, and trim object key scans.
@@ -60,6 +70,28 @@ Entries are generated from conventional commit subjects.
 
 ### Added
 
+- Parsed-DOM JSON writer `anjson_doc_write` (`src/writer.anl`, `src/f64tables.anl`,
+  `include/anjson.h`): yyjson 0.13.0-compatible flags (compact, pretty 2/4
+  spaces/tabs, escape unicode/slashes, lowercase hex, trailing newline,
+  inf/nan handling, allow invalid UTF-8), shortest binary64 formatting with
+  the same bytes as `yyjson_write`, buffer/error semantics shared with
+  `anjson_minify`, and a canonical fixed-point source fast path for reals with
+  at most 15 significant digits.
+- Mutable DOM C ABI (`src/mutable.anl`, `src/capi.anl`, `include/anjson.h`):
+  opaque document/value handles with owned node chunks and string arena,
+  constructors, object/array get/put/add/remove/insert/set, typed scalar/string
+  put/add helpers, inspection getters, deep copy, `anjson_mut_parse`,
+  `anjson_mut_write` with the same writer flags/semantics, and documented
+  errors/ownership in `docs/C_API.md`.
+- Writer/mutable tests: `tests/doc_write_smoke.py` (782 checks, 42 corpus byte
+  parity comparisons over three standard and nine evidence corpora, float edge
+  cases), `tests/doc_write_c_smoke.c`, `tests/mutable_smoke.py` (113 checks),
+  `tests/mutable_c_smoke.c`, and `tests/mutable_diff_c_smoke.c` (54
+  differential checks against `yyjson_mut_*`).
+- Evidence harness writer/mutable workloads (`--writer-mutable`): `doc_write`
+  compact/pretty, mutable parse/modify/write and synthetic 50-key mutable
+  build with identical loads, flags, iteration counts and output byte/FNV
+  verification across both libraries; raw results saved under `results/`.
 - Native compact JSON builder/writer C ABI (`src/builder.anl`, `src/capi.anl`,
   `include/anjson.h`): opaque reusable `anjson_builder` handle with
   new/free/reset/reserve, begin/end object/array, escaped `key`, `add_null`,

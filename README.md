@@ -53,6 +53,14 @@ AnLang module (`src/anjson.anl`):
   yyjson-compatible finite float formatting, sticky state errors, reusable
   reset buffer and zero-copy `data()`/`len()` or `write_into()` output. See
   [`docs/JSON_BUILDER.md`](docs/JSON_BUILDER.md).
+- **Parsed-DOM and mutable writers.** `src/writer.anl`, `src/mutable.anl` and
+  the C ABI expose `anjson_doc_write` (parsed DOM to JSON with yyjson 0.13.0
+  flags: compact, pretty 2/4 spaces/tabs, escape unicode/slashes, lowercase hex,
+  trailing newline, inf/nan handling) and a mutable DOM (`anjson_mut_*`:
+  objects/arrays, constructors, lookup/put/add/remove/insert/set, deep copy,
+  `anjson_mut_parse` and `anjson_mut_write`). Byte parity with `yyjson_write` /
+  `yyjson_mut_write` is checked on the standard and evidence corpora, random
+  decimals and float boundaries; see [`docs/C_API.md`](docs/C_API.md).
 - **JSON Pointer.** `pointer_escape`, `pointer_unescape_or` and
   `pointer_join_or` implement RFC 6901 token handling with strict fallback
   semantics.
@@ -72,9 +80,12 @@ make build                 # build the smoke program
 make lib                   # build the C ABI shared library (build/libanjson.so)
 make capi-test             # run the C ABI ctypes and C11 smoke tests
 make builder-test          # run the JSON builder ctypes and C11 smoke tests
+make doc-writer-test       # run parsed-DOM writer ctypes/C11 smoke + corpus parity
+make mutable-test          # run mutable DOM ctypes/C11 smoke tests
+make mutable-diff-test     # run mutable DOM differential output test vs yyjson
 make yyjson-compat         # build the yyjson-compatible subset (build/libanjson_yyjson.so)
 make yyjson-compat-test    # run the yyjson-compat C11 smoke test and symbol check
-make test                  # check/build + parity (113 cases) + smoke + capi-test + builder-test
+make test                  # check/build + parity (113 cases) + smoke + C API/builder/writer/mutable tests
 make bench                 # DOM/validation/query/writer benchmarks (yyjson optional)
 make bench-cabi            # C ABI / FFI overhead benchmark (rebuilds lib; not in CI)
 make bench-json-builder    # HttpArena /json builder benchmark vs yyjson (docs/JSON_BUILDER.md)
@@ -335,7 +346,10 @@ pinned AnLang toolchain snapshot: 113-case native/interpreter parity
 (`deep=2000/10000`, `reuse=1000`, ASan leak checks), smoke suites for escaping,
 query paths, writers, unescaping and JSON Pointer, the C ABI ctypes/C11 smoke
 tests (`make capi-test`), the JSON builder ctypes/C11 smoke tests
-(`make builder-test`), the yyjson-compat C11 smoke test
+(`make builder-test`), parsed-DOM writer ctypes/C11 smoke and 42 corpus parity
+comparisons (`make doc-writer-test`), mutable DOM ctypes/C11 smoke and C11
+yyjson_mut differential checks (`make mutable-test`, `make mutable-diff-test`),
+the yyjson-compat C11 smoke test
 (`make yyjson-compat-test`), JSONTestSuite conformance (318 files: 95 `y_`, 188
 `n_`, 35 `i_`; all `y_`/`n_` pass, 318/318 native AnLang consistency, 0 `i_`
 differences vs yyjson default in the recorded run), deep nesting 10k/100k
@@ -357,6 +371,8 @@ Known limitations and missing compiler primitives are discussed in
   subset, differences, attribution and benchmark.
 - [`compat/yyjson/README.md`](compat/yyjson/README.md) — compat header/library
   usage and supported subset.
+- [`docs/EVIDENCE.md`](docs/EVIDENCE.md) — third-party corpus manifest,
+  evidence harness, baseline results and writer/mutable evidence.
 - [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) — benchmark inputs, protocol, raw
   results and C-control setup.
 - [`docs/VALIDATION.md`](docs/VALIDATION.md) — standard-corpus fairness

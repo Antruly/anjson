@@ -70,7 +70,8 @@ library concurrently.
 | `ANJSON_ERR_PARSE` | -4 | input is not valid JSON |
 | `ANJSON_ERR_BUFFER_TOO_SMALL` | -5 | `cap` is smaller than required |
 | `ANJSON_ERR_STATE` | -6 | builder structural/state error (sticky until reset) |
-| `ANJSON_ERR_NONFINITE` | -7 | builder rejected NaN or +/-Infinity (sticky until reset) |
+| `ANJSON_ERR_NONFINITE` | -7 | builder rejected NaN or +/-Infinity (sticky until reset); writer rejected a non-finite real without an allow flag |
+| `ANJSON_ERR_INVALID_STRING` | -8 | mutable writer rejected invalid UTF-8 without `ALLOW_INVALID_UNICODE` |
 
 | Type code | Meaning |
 | ---: | --- |
@@ -168,6 +169,201 @@ Validate and remove whitespace outside JSON strings, writing the result to
 As with `anjson_path_string`, `out == NULL` with `cap == 0` is a size query.
 Strings inside the JSON are preserved byte-for-byte, including escapes and
 UTF-8.
+
+## Parsed-DOM JSON writer
+
+`anjson_doc_write` serializes an already parsed document handle (`anjson_parse`)
+to JSON. Unlike `anjson_minify`, it walks the parsed DOM: object member order
+and duplicate keys are preserved, strings are re-escaped according to flags and
+numbers are normalized from the parsed value (shortest round-trip binary64
+formatting identical to yyjson 0.13.0, including the trailing `.0` for reals and
+the `-0.0` sign). Output is compact by default.
+
+```c
+typedef uint32_t anjson_write_flag;
+enum {
+    ANJSON_WRITE_NOFLAG = 0,
+    ANJSON_WRITE_PRETTY = 1u << 0,                /* 4-space indent */
+    ANJSON_WRITE_ESCAPE_UNICODE = 1u << 1,        /* non-ASCII as \uXXXX */
+    ANJSON_WRITE_ESCAPE_SLASHES = 1u << 2,        /* '/' as '\/' */
+    ANJSON_WRITE_ALLOW_INF_AND_NAN = 1u << 3,     /* Infinity/NaN literals */
+    ANJSON_WRITE_INF_AND_NAN_AS_NULL = 1u << 4,   /* non-finite as null */
+    ANJSON_WRITE_ALLOW_INVALID_UNICODE = 1u << 5, /* pass invalid UTF-8 bytes */
+    ANJSON_WRITE_PRETTY_TWO_SPACES = 1u << 6,     /* 2-space indent */
+    ANJSON_WRITE_NEWLINE_AT_END = 1u << 7,        /* trailing '\n' */
+    ANJSON_WRITE_LOWERCASE_HEX = 1u << 8,         /* lowercase \u hex */
+    ANJSON_WRITE_PRETTY_TABS = 1u << 9            /* tab indentation */
+};
+
+int64_t anjson_doc_write(int64_t doc, uint32_t flags, uint8_t *out,
+                         size_t cap, size_t *out_len);
+```
+
+Buffer and error semantics match `anjson_minify` / `anjson_builder_write_into`:
+`out == NULL` with `cap == 0` is a size query returning
+`ANJSON_ERR_BUFFER_TOO_SMALL` with `*out_len` set to the required length (or
+`ANJSON_OK` with 0 for an empty document); `out == NULL` with `cap > 0`,
+`out_len == NULL`, an invalid handle, an unknown flag bit or `out != NULL`
+with `cap < required` return negative status codes; a short buffer is not
+modified and receives the required length; `cap == required` writes exactly the
+bytes without a terminator and `cap > required` appends a NUL. A non-finite
+real without an allow flag returns `ANJSON_ERR_NONFINITE`; invalid UTF-8
+without `ANJSON_WRITE_ALLOW_INVALID_UNICODE` returns
+`ANJSON_ERR_INVALID_STRING`. Parsed JSON input is always valid UTF-8 with
+finite numbers, so those errors only arise through the mutable DOM writer.
+
+Byte parity with `yyjson_write` was checked for compact, pretty, escape flags,
+lowercase hex and newline flags on the three standard corpora and the nine
+representative evidence corpora (all 12 real corpora, compact/pretty/escape),
+plus a 19,827-number random decimal corpus and dedicated float boundary cases
+(`0.1`, `1e-300`/`1e300`, `-0.0`, `2^53±1`, subnormals, `2^64`, max double).
+All outputs match byte for byte.
+
+## Mutable DOM API
+
+The mutable DOM C ABI owns an arena of value nodes, copied key/string bytes and
+dynamic child arrays. Handles are opaque non-zero `int64_t` values:
+
+- `anjson_mut_doc` — document handle created by `anjson_mut_new()` or
+  `anjson_mut_parse()`. Call `anjson_mut_free(doc)` exactly once; it releases
+  all nodes, chunks, string arena data and child arrays. `doc <= 0` is a no-op.
+- `anjson_mut_val` — value handle owned by exactly one document. Values remain
+  valid until their document is freed. Mixing values/documents returns
+  `ANJSON_ERR_INVALID_ARGUMENT`. Because object member keys are stored on the
+  child value node, inserting the same value handle into two parents is not
+  supported (deep-copy it first with `anjson_mut_deep_copy`).
+- Keys and string values passed to constructors/put/add calls are copied into
+  the document; the caller may reuse or free the input buffers immediately.
+  Output is always written to caller buffers.
+
+```c
+typedef int64_t anjson_mut_doc;
+typedef int64_t anjson_mut_val;
+
+/* lifecycle and serialization */
+int64_t anjson_mut_new(void);
+void    anjson_mut_free(int64_t doc);
+int64_t anjson_mut_parse(const uint8_t *data, size_t len, size_t *error_offset);
+int64_t anjson_mut_write(int64_t doc, uint32_t flags, uint8_t *out,
+                         size_t cap, size_t *out_len);
+int64_t anjson_mut_get_root(int64_t doc);
+int64_t anjson_mut_set_root(int64_t doc, int64_t val);
+
+/* value constructors (return 0 on failure) */
+int64_t anjson_mut_new_null(int64_t doc);
+int64_t anjson_mut_new_bool(int64_t doc, bool value);
+int64_t anjson_mut_new_i64(int64_t doc, int64_t value);
+int64_t anjson_mut_new_u64(int64_t doc, uint64_t value);
+int64_t anjson_mut_new_f64(int64_t doc, double value);
+int64_t anjson_mut_new_strn(int64_t doc, const uint8_t *str, size_t len);
+int64_t anjson_mut_new_obj(int64_t doc);
+int64_t anjson_mut_new_arr(int64_t doc);
+
+/* object access/mutation */
+int64_t anjson_mut_obj_get(int64_t obj, const uint8_t *key, size_t key_len);
+int64_t anjson_mut_obj_get_ptr(int64_t obj, const uint8_t *key, size_t key_len);
+int64_t anjson_mut_obj_add(int64_t obj, const uint8_t *key, size_t key_len, int64_t val);
+int64_t anjson_mut_obj_put(int64_t obj, const uint8_t *key, size_t key_len, int64_t val);
+int64_t anjson_mut_obj_remove(int64_t obj, const uint8_t *key, size_t key_len);
+
+/* replace-with-scalar conveniences (one ABI crossing) */
+int64_t anjson_mut_put_null(int64_t doc, int64_t obj, const uint8_t *key, size_t key_len);
+int64_t anjson_mut_put_bool(int64_t doc, int64_t obj, const uint8_t *key, size_t key_len, bool value);
+int64_t anjson_mut_put_i64(int64_t doc, int64_t obj, const uint8_t *key, size_t key_len, int64_t value);
+int64_t anjson_mut_put_u64(int64_t doc, int64_t obj, const uint8_t *key, size_t key_len, uint64_t value);
+int64_t anjson_mut_put_f64(int64_t doc, int64_t obj, const uint8_t *key, size_t key_len, double value);
+int64_t anjson_mut_put_string(int64_t doc, int64_t obj, const uint8_t *key, size_t key_len,
+                              const uint8_t *str, size_t len);
+int64_t anjson_mut_put_obj(int64_t doc, int64_t obj, const uint8_t *key, size_t key_len);
+int64_t anjson_mut_put_arr(int64_t doc, int64_t obj, const uint8_t *key, size_t key_len);
+
+/* append-with-duplicates conveniences */
+int64_t anjson_mut_obj_add_null(int64_t doc, int64_t obj, const uint8_t *key, size_t key_len);
+int64_t anjson_mut_obj_add_bool(int64_t doc, int64_t obj, const uint8_t *key, size_t key_len, bool value);
+int64_t anjson_mut_obj_add_i64(int64_t doc, int64_t obj, const uint8_t *key, size_t key_len, int64_t value);
+int64_t anjson_mut_obj_add_u64(int64_t doc, int64_t obj, const uint8_t *key, size_t key_len, uint64_t value);
+int64_t anjson_mut_obj_add_f64(int64_t doc, int64_t obj, const uint8_t *key, size_t key_len, double value);
+int64_t anjson_mut_obj_add_string(int64_t doc, int64_t obj, const uint8_t *key, size_t key_len,
+                                  const uint8_t *str, size_t len);
+int64_t anjson_mut_obj_add_obj(int64_t doc, int64_t obj, const uint8_t *key, size_t key_len);
+int64_t anjson_mut_obj_add_arr(int64_t doc, int64_t obj, const uint8_t *key, size_t key_len);
+
+/* array access/mutation */
+int64_t anjson_mut_arr_get(int64_t arr, int64_t idx);
+int64_t anjson_mut_arr_append(int64_t arr, int64_t val);
+int64_t anjson_mut_arr_set(int64_t arr, int64_t idx, int64_t val);
+int64_t anjson_mut_arr_remove(int64_t arr, int64_t idx);
+int64_t anjson_mut_arr_insert(int64_t arr, int64_t idx, int64_t val);
+int64_t anjson_mut_arr_add_null(int64_t doc, int64_t arr);
+int64_t anjson_mut_arr_add_bool(int64_t doc, int64_t arr, bool value);
+int64_t anjson_mut_arr_add_i64(int64_t doc, int64_t arr, int64_t value);
+int64_t anjson_mut_arr_add_u64(int64_t doc, int64_t arr, uint64_t value);
+int64_t anjson_mut_arr_add_f64(int64_t doc, int64_t arr, double value);
+int64_t anjson_mut_arr_add_string(int64_t doc, int64_t arr, const uint8_t *str, size_t len);
+int64_t anjson_mut_arr_add_obj(int64_t doc, int64_t arr);
+int64_t anjson_mut_arr_add_arr(int64_t doc, int64_t arr);
+
+/* inspection and copy */
+uint32_t anjson_mut_get_type(int64_t val);
+int64_t  anjson_mut_get_len(int64_t val);
+int64_t  anjson_mut_get_string(int64_t val, uint8_t *out, size_t cap, size_t *out_len);
+int64_t  anjson_mut_get_number(int64_t val, double *out);
+int64_t  anjson_mut_get_i64(int64_t val, int64_t fallback);
+uint64_t anjson_mut_get_u64(int64_t val, uint64_t fallback);
+double   anjson_mut_get_f64(int64_t val, double fallback);
+bool     anjson_mut_get_bool(int64_t val, bool fallback);
+int64_t  anjson_mut_deep_copy(int64_t dst_doc, int64_t val);
+int64_t  anjson_mut_mem_copy(int64_t dst_doc, int64_t val); /* alias of deep_copy */
+```
+
+Semantics:
+
+- **Object order and duplicates.** Insertion order is preserved. `obj_add` /
+  `obj_add_*` append without searching for existing keys (duplicates allowed);
+  `obj_put` / `put_*` remove every existing value for the key and append the
+  new value at the end (`val == 0` removes without inserting); `obj_remove`
+  removes all matching keys and returns the first removed handle (or 0).
+  `obj_get` / `obj_get_ptr` return the first matching value handle.
+- **Arrays.** `arr_get` returns 0 for out-of-range or negative indices;
+  `arr_append` appends; `arr_set` replaces an in-range element and returns the
+  old handle (or 0 out of range); `arr_insert` accepts `0..len` and rejects
+  out-of-range indices with `ANJSON_ERR_INVALID_ARGUMENT` without modifying
+  the array; `arr_remove` returns the removed handle or 0.
+- **Typed helpers (`put_*`, `obj_add_*`, `arr_add_*`)** validate all arguments
+  (document/value ownership, container kind, string pointer) before mutating
+  and return `ANJSON_OK` or a negative status without corrupting the document.
+- **Inspection.** `mut_get_type` returns the `ANJSON_TYPE_*` codes;
+  `mut_get_len` returns the string byte length or child count (-1 for invalid
+  handles/non-containers). `mut_get_string` follows the same buffer semantics
+  as `anjson_path_string` (size query, exact capacity, optional trailing NUL,
+  `ANJSON_ERR_MISSING` for non-strings, `ANJSON_ERR_BUFFER_TOO_SMALL` with
+  required length). `mut_get_number` returns `ANJSON_OK` for int/real values
+  and converts integers to double; typed getters return their fallback on
+  missing/type mismatch, and `get_i64`/`get_u64` accept any integer type.
+- **Parse and write.** `anjson_mut_parse` parses JSON directly into a mutable
+  document (identical grammar/error-offset behavior to `anjson_parse`;
+  `*error_offset` is a 1-based byte offset, 0 on success/invalid arguments).
+  `anjson_mut_write` uses exactly the same flags and buffer semantics as
+  `anjson_doc_write`. An unset root returns `ANJSON_ERR_STATE`; unknown flag
+  bits return `ANJSON_ERR_INVALID_ARGUMENT`; non-finite reals without an allow
+  flag return `ANJSON_ERR_NONFINITE`; invalid UTF-8 without
+  `ANJSON_WRITE_ALLOW_INVALID_UNICODE` returns `ANJSON_ERR_INVALID_STRING`.
+  Object keys/strings are re-escaped per flags; compact/pretty/escape outputs
+  match `yyjson_mut_write` byte for byte on identical loads (verified by
+  `tests/mutable_diff_c_smoke.c` and the evidence harness).
+- **Deep copy.** `anjson_mut_deep_copy(dst_doc, val)` clones the subtree into
+  `dst_doc` (which may be the same document or another), copying keys/strings
+  and child arrays; the source and copy are independent afterwards.
+  `anjson_mut_mem_copy` is an alias. A copy of a parsed document root can be
+  made after `anjson_mut_parse` or `anjson_mut_get_root`.
+- **Error safety.** Invalid handles, cross-document values, wrong container
+  types, out-of-range array indices and allocation failures return negative
+  statuses (or 0 for handle-returning calls) without modifying the original
+  document.
+
+Mutable writer performance and the immutable writer benchmark numbers are
+recorded in [`BENCHMARKS.md`](BENCHMARKS.md) and
+[`EVIDENCE.md`](EVIDENCE.md).
 
 ## JSON builder/writer
 
@@ -456,6 +652,19 @@ same-source benchmark comparison.
   buffer. Output is appended through the output `bytes` handle; `reset()`
   truncates it to zero without shrinking capacity. `data()`/`len()` borrow the
   handle only when the root value is complete and no sticky error is set.
+- **Writer sink and borrowed output.** `src/writer.anl` keeps a 256-byte raw
+  metadata block plus stack/output buffers. When the caller buffer is large
+  enough for a conservative serialized-size bound, the parsed-DOM and compact
+  mutable writers borrow the caller buffer directly and skip the internal
+  output allocation/copy; otherwise they grow an internal buffer and copy in
+  `w_finish`. Real tokens with at most 15 significant digits in canonical
+  fixed-point form are emitted directly from the validated source bytes; other
+  reals use a chunked decimal parser, exact pow10 table and Schubfach
+  shortest-representation formatter matching yyjson 0.13.0.
+- **Mutable node layout.** Mutable documents own 128-byte node records in
+  32 KB chunks, a growable key/string arena and overflow child arrays for
+  containers with more than 8 children. `anjson_mut_parse` parses with the
+  read-only parser and clones nodes/strings into the mutable arena.
 - **Exported symbols.** Only the functions listed above are exported:
 
   ```text
@@ -480,6 +689,29 @@ same-source benchmark comparison.
   anjson_builder_key_i64        anjson_builder_key_u64
   anjson_builder_key_f64        anjson_builder_key_string
   anjson_builder_key_begin_object  anjson_builder_key_begin_array
+
+  anjson_doc_write
+
+  anjson_mut_new          anjson_mut_free        anjson_mut_parse
+  anjson_mut_write        anjson_mut_get_root    anjson_mut_set_root
+  anjson_mut_new_null     anjson_mut_new_bool    anjson_mut_new_i64
+  anjson_mut_new_u64      anjson_mut_new_f64     anjson_mut_new_strn
+  anjson_mut_new_obj      anjson_mut_new_arr     anjson_mut_obj_get
+  anjson_mut_obj_get_ptr  anjson_mut_obj_add     anjson_mut_obj_put
+  anjson_mut_obj_remove   anjson_mut_put_null    anjson_mut_put_bool
+  anjson_mut_put_i64      anjson_mut_put_u64     anjson_mut_put_f64
+  anjson_mut_put_string   anjson_mut_put_obj     anjson_mut_put_arr
+  anjson_mut_obj_add_null  anjson_mut_obj_add_bool anjson_mut_obj_add_i64
+  anjson_mut_obj_add_u64  anjson_mut_obj_add_f64 anjson_mut_obj_add_string
+  anjson_mut_obj_add_obj  anjson_mut_obj_add_arr anjson_mut_arr_get
+  anjson_mut_arr_append   anjson_mut_arr_set     anjson_mut_arr_remove
+  anjson_mut_arr_insert   anjson_mut_arr_add_null anjson_mut_arr_add_bool
+  anjson_mut_arr_add_i64  anjson_mut_arr_add_u64 anjson_mut_arr_add_f64
+  anjson_mut_arr_add_string anjson_mut_arr_add_obj anjson_mut_arr_add_arr
+  anjson_mut_get_type     anjson_mut_get_len     anjson_mut_get_string
+  anjson_mut_get_number   anjson_mut_get_i64     anjson_mut_get_u64
+  anjson_mut_get_f64      anjson_mut_get_bool    anjson_mut_deep_copy
+  anjson_mut_mem_copy
   ```
 
   Check locally with:
@@ -496,11 +728,16 @@ same-source benchmark comparison.
   validation.
 - Only Linux ELF x86-64 is currently supported by `anlangc build --shared`;
   Windows/macOS export support depends on the AnLang toolchain.
-- The library exposes byte-buffer strings, scalar lookups, the compact
-  streaming builder/writer, and validation/minify entry points; there is no
-  streaming parser, DOM iteration/mutation API, `add_json_from_doc` helper or
-  callback interface in the C ABI yet. Builder serialization is compact only
-  and rejects non-finite doubles.
+- The library exposes byte-buffer strings, scalar lookups, parsed-DOM and
+  mutable-DOM writers/mutation, the compact streaming builder/writer, and
+  validation/minify entry points; there is no streaming parser, read-only DOM
+  iterator, `add_json_from_doc` helper or callback interface in the C ABI
+  yet. The streaming builder is compact only and rejects non-finite doubles;
+  the DOM writers support compact/pretty and the yyjson-compatible flag set.
+- The mutable DOM stores 128-byte nodes in 32 KB chunks with an 8-child inline
+  slot; flows wider than 8 children allocate an overflow array. `anjson_mut_*`
+  is single-threaded like the read-only handles, and a value handle must not
+  be attached to two parents simultaneously.
 - Strings returned by `anjson_path_string` can contain arbitrary bytes
   including NUL; always use the returned length and do not rely on NUL
   termination unless you allocated `cap >= len + 1`.
