@@ -852,14 +852,11 @@
   (fn dom_cap_estimate
     (private)
     (params (n u64)) (ret u64) (effects alloc)
-    (let c (const u64 32768))
+    (let c (const u64 128))
     (if (le n (const u64 65536))
-      (do (set c (add (shr (mul n (const u64 11)) (const u64 6)) (const u64 64))))
-      (do
-        (if (le n (const u64 3000000))
-          (do (set c (add (shr (mul n (const u64 43)) (const u64 9)) (const u64 512))))
-          (do))))
-    (if (lt c (const u64 64)) (do (set c (const u64 64))) (do))
+      (do (set c (add (shr n (const u64 3)) (const u64 128))))
+      (do (set c (add (shr n (const u64 3)) (const u64 512)))))
+    (if (lt c (const u64 128)) (do (set c (const u64 128))) (do))
     (return c))
 
   (fn write_raw_header
@@ -917,6 +914,7 @@
                    (shl (cast wrap u64 ncount) (const u64 4)))))
     (call raw_st_u64 pinaddr inaddr)
     (call raw_st_u64 (add pinaddr (const u64 8)) srclen)
+    (let bigarr (call raw_ld_u32 (add data (const u64 8))))
     (call write_raw_header data ncount srclen pinaddr)
     (let car (add pinaddr (const u64 16)))
     (call write_raw_carrier car domh inph data inaddr (const u64 0))
@@ -924,7 +922,9 @@
     (let sbegin (add data (mul total (const u64 4))))
     (let send (add data (mul capw (const u64 4))))
     (call setup_slack data sbegin send)
-    (call build_raw_array_tables data)
+    (if (ne bigarr (const u32 0))
+      (do (call build_raw_array_tables data))
+      (do))
     (return (cast wrap i64 (bor car (const u64 1)))))
 
   (fn finish_pool_doc
@@ -936,6 +936,7 @@
     (call raw_st_u64 pin inaddr)
     (call raw_st_u64 (add pin (const u64 8)) srclen)
     (let hdr (add base (const u64 320)))
+    (let bigarr (call raw_ld_u32 (add hdr (const u64 8))))
     (call write_raw_header hdr ncount srclen pin)
     (call write_raw_carrier base (const i64 0) (const i64 0) hdr inaddr meta)
     (call raw_st_u64 (add meta (const u64 24)) used)
@@ -944,7 +945,9 @@
     (let sbegin (add base (add (const u64 368) (shl (cast wrap u64 ncount) (const u64 4)))))
     (let send (if (and (ge inaddr base) (lt inaddr pend)) inaddr pend))
     (call setup_slack hdr sbegin send)
-    (call build_raw_array_tables hdr)
+    (if (ne bigarr (const u32 0))
+      (do (call build_raw_array_tables hdr))
+      (do))
     (return (cast wrap i64 (bor base (const u64 1)))))
 
   (fn parse_single_blob_small
@@ -979,13 +982,16 @@
     (let pin (add hdr (add (const u64 48) (shl (cast wrap u64 ncount) (const u64 4)))))
     (call raw_st_u64 pin baddr)
     (call raw_st_u64 (add pin (const u64 8)) len)
+    (let bigarr (call raw_ld_u32 (add hdr (const u64 8))))
     (call write_raw_header hdr ncount len pin)
     (let car (add pin (const u64 16)))
     (call write_raw_carrier car (const i64 0) blob hdr baddr (const u64 0))
     (let sbegin (add hdr (add (const u64 368) (shl (cast wrap u64 ncount) (const u64 4)))))
     (let send (add baddr total))
     (call setup_slack hdr sbegin send)
-    (call build_raw_array_tables hdr)
+    (if (ne bigarr (const u32 0))
+      (do (call build_raw_array_tables hdr))
+      (do))
     (return (cast wrap i64 (bor car (const u64 1)))))
 
   (fn parse_legacy_handle

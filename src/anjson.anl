@@ -5254,10 +5254,7 @@
     (let i pos)
     (if (ge i slen) (do (return i)) (do))
     (let c (str.byte_at_unchecked s i))
-    (let v (simd.splat_u8_32 (const u32 0)))
-    (let m (const u32 0))
-    (let vtab (simd.splat_u8_32 (const u32 9)))
-    (let vcr (simd.splat_u8_32 (const u32 13)))
+    (if (gt c (const u32 32)) (do (return i)) (do))
     (if (eq c (const u32 32))
       (do
         (set i (add i (const u64 1)))
@@ -5265,9 +5262,13 @@
         (if (gt (str.byte_at_unchecked s i) (const u32 32))
           (do (return i)) (do)))
       (do
-        (if (not (or (eq c (const u32 10)) (or (eq c (const u32 13))
-                       (eq c (const u32 9)))))
+        (if (not (or (eq c (const u32 10))
+                     (or (eq c (const u32 13)) (eq c (const u32 9)))))
           (do (return i)) (do))))
+    (let v (simd.splat_u8_32 (const u32 0)))
+    (let m (const u32 0))
+    (let vtab (simd.splat_u8_32 (const u32 9)))
+    (let vcr (simd.splat_u8_32 (const u32 13)))
     (while (le (add i (const u64 32)) slen) (do
       (set v (simd.load_str32_unchecked s i))
       (set m (simd.movemask
@@ -5969,6 +5970,7 @@
     (let caddr (const u64 0))
     (let is_obj (const bool false))
     (let done (const bool false))
+    (let bigarr (const u32 0))
     (let koffv (const u64 0))
     (let klenv (const u64 0))
     (let newcap (const u64 0))
@@ -6019,6 +6021,9 @@
           (if (and (eq mode (const u32 2)) (not ftrail))
             (do (return (call err_u pos)))
             (do))
+          (set bigarr (bor bigarr
+            (band (bxor (shr cur_state (const u32 31)) (const u32 1))
+                  (shr cur_count (const u32 6)))))
           (set cidx (cast wrap u64 (band cur_state (const u32 2147483647))))
           (set caddr (add nbase (shl cidx (const u64 4))))
           (set cp (cast wrap u64 (call close_container_node caddr ncount cur_count)))
@@ -6113,6 +6118,7 @@
         (if (ne pos slen) (do (return (call err_u pos))) (do)))
       (do))
     (call raw_store_u32 (add (sub nbase (const u64 48)) (const u64 20)) (cast wrap u32 ncount))
+    (call raw_store_u32 (add (sub nbase (const u64 48)) (const u64 8)) bigarr)
     (return (cast wrap i64 pos)))
 
   (fn scan_simple_string
@@ -6693,6 +6699,7 @@
     (let ng (const u64 0))
     (let pos2 (const u64 0))
     (let sep_done (const bool false))
+    (let bigarr (const u32 0))
     (let qp (const i64 -1))
     (let start (const u64 0))
     (let off (const u64 0))
@@ -6736,6 +6743,9 @@
                 (if (eq mode (const u32 2))
                   (do (return (call err_u pos)))
                   (do))
+                (set bigarr (bor bigarr
+                  (band (bxor (shr cur_state (const u32 31)) (const u32 1))
+                        (shr cur_count (const u32 6)))))
                 (set cp (cast wrap u64 (call fast_close_inline nbase cur_state ncount cur_count)))
                 (set cp_ps (cast wrap u32 (shr cp (const u64 32))))
                 (set cp_pc (cast wrap u32 (band cp (const u64 4294967295))))
@@ -6833,6 +6843,9 @@
                       (do
                         (if (eq c close_ch)
                           (do
+                            (set bigarr (bor bigarr
+                              (band (bxor (shr cur_state (const u32 31)) (const u32 1))
+                                    (shr cur_count (const u32 6)))))
                             (set cp (cast wrap u64 (call fast_close_inline nbase cur_state ncount cur_count)))
                             (set cp_ps (cast wrap u32 (shr cp (const u64 32))))
                             (set cp_pc (cast wrap u32 (band cp (const u64 4294967295))))
@@ -6860,5 +6873,6 @@
     (set pos2 (call skip_ws_vec s pos slen vsp vnl))
     (if (ne pos2 slen) (do (return (call err_u pos2))) (do))
     (call raw_store_u32 (add hdr (const u64 20)) (cast wrap u32 ncount))
+    (call raw_store_u32 (add hdr (const u64 8)) bigarr)
     (return (cast wrap i64 pos2)))
 )
