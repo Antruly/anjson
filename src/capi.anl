@@ -253,11 +253,10 @@
     (ret unit) (effects alloc) (safety unsafe) (export c)
     (if (le id (const i64 0)) (do (return (const unit))) (do))
     (if (call is_raw_doc id) (do
-      (let base (call carrier_addr id))
-      (if (eq base (const u64 0)) (do (return (const unit))) (do))
+      (let base (band (cast wrap u64 id) (const u64 18446744073709551614)))
       (let rdom (cast wrap i64 (call raw_ld_u64 base)))
       (let rinp (cast wrap i64 (call raw_ld_u64 (add base (const u64 8)))))
-      (if (gt rdom (const i64 0)) (do (call free_raw_vec rdom)) (do))
+      (if (gt rdom (const i64 0)) (do (vec.free_u32 rdom)) (do))
       (if (gt rinp (const i64 0)) (do (bytes.free rinp)) (do))
       (if (and (eq rdom (const i64 0)) (eq rinp (const i64 0))) (do
         (let spar (call raw_ld_u64 (add base (const u64 296))))
