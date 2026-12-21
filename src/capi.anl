@@ -424,7 +424,12 @@
     (inline)
     (params (fnaddr u64)) (ret u64) (effects alloc) (safety unsafe)
     (let w0 (call raw_ld_u64 fnaddr))
-    (return (add fnaddr (band (shr w0 (const u64 4)) (const u64 4294967295)))))
+    (if (eq (band w0 (const u64 6)) (const u64 6))
+      (do (return (add fnaddr
+        (cast wrap u64 (call raw_ld_u32 (add fnaddr (const u64 16)))))))
+      (do))
+    (return (add fnaddr (cast wrap u64 (band (shr w0 (const u64 4))
+                                             (const u64 4294967295))))))
 
   (fn fn_key_len_of
     (private)
@@ -593,7 +598,8 @@
         (let rec32 (and (ne koff (const u32 0))
                         (or (eq kind (const u32 6)) (eq kind (const u32 7)))))
         (let flags (const u64 0))
-        (let keybits (const u64 0))
+        (let keydelta (const u64 0))
+        (let keylen28 (const u64 0))
         (let w1 (const u64 0))
         (let w2 (const u64 0))
         (if (ne koff (const u32 0))
@@ -634,9 +640,8 @@
                 (set keycur (add keycur keylen))))
             (if (lt keylen (const u64 268435456))
               (do
-                (let kdelta (sub keyaddr fnp))
-                (set keybits (bor (shl kdelta (const u64 4))
-                                  (shl keylen (const u64 36)))))
+                (set keydelta (sub keyaddr fnp))
+                (set keylen28 keylen))
               (do)))
           (do))
         (if (eq kind (const u32 3))
@@ -693,6 +698,22 @@
         (if iscont
           (do
             (let cnum (cast wrap u64 b))
+            (let ctag (const u64 0))
+            (if (gt cnum (const u64 0))
+              (do
+                (let cn0 (call raw_ld_u32 (add node (const u64 16))))
+                (let ckoff (call raw_ld_u32 (add node (const u64 20))))
+                (let ckind (band cn0 (const u32 7)))
+                (set ctag (cast wrap u64 ckind))
+                (if (and (or (eq ckind (const u32 6)) (eq ckind (const u32 7)))
+                         (ne ckoff (const u32 0)))
+                  (do (set ctag (bor ctag (const u64 8))))
+                  (do))
+                (if (and (eq ckind (const u32 3))
+                         (ne (band cn0 (const u32 48)) (const u32 0)))
+                  (do (set ctag (bor ctag (const u64 8))))
+                  (do)))
+              (do))
             (set w1 (bor cnum (shl (sub tblbase fnp) (const u64 32))))
             (let nextidx (cast wrap u64 a))
             (let nextfn (add fnbase
@@ -701,17 +722,21 @@
             (if rec32
               (do
                 (set flags (bor flags (const u64 1)))
-                (set w2 nextdelta)
-                (set w0 (bor keybits
+                (set w2 (bor (band keydelta (const u64 4294967295))
+                             (shl ctag (const u64 36))))
+                (set w0 (bor (shl nextdelta (const u64 4))
                              (bor (cast wrap u64 kind)
-                                  (shl flags (const u64 3))))))
+                                  (bor (shl flags (const u64 3))
+                                       (shl keylen28 (const u64 36)))))))
               (do
                 (set w0 (bor (shl nextdelta (const u64 4))
-                             (cast wrap u64 kind))))))
+                             (bor (cast wrap u64 kind)
+                                  (shl ctag (const u64 36))))))))
           (do
-            (set w0 (bor keybits
+            (set w0 (bor (shl keydelta (const u64 4))
                          (bor (cast wrap u64 kind)
-                              (shl flags (const u64 3)))))))
+                              (bor (shl flags (const u64 3))
+                                   (shl keylen28 (const u64 36))))))))
         (call raw_st_u64 fnp w0)
         (if (ne kind (const u32 4))
           (do (call raw_st_u64 (add fnp (const u64 8)) w1))
@@ -1962,11 +1987,7 @@
     (params (is_obj bool) (cur u64) (w0 u64)) (ret u64) (effects alloc) (safety unsafe)
     (let tag (band w0 (const u64 15)))
     (if (eq (band tag (const u64 6)) (const u64 6))
-      (do
-        (if is_obj
-          (do (return (add cur (call raw_ld_u64 (add cur (const u64 16))))))
-          (do))
-        (return (add cur (band (shr w0 (const u64 4)) (const u64 4294967295)))))
+      (do (return (add cur (band (shr w0 (const u64 4)) (const u64 4294967295)))))
       (do))
     (return (add cur (const u64 16))))
 
@@ -2079,8 +2100,22 @@
     (let cnt (cast wrap u64 (band w1 (const u64 4294967295))))
     (if (ge idx cnt) (do (return (const u64 0))) (do))
     (let off (call container_child_off v))
-    (if (eq idx (const u64 0))
-      (do (return (call fn_handle_of (add fnaddr off)))) (do))
+    (if (eq idx (const u64 0)) (do
+      (let tw (if (ne (band v (const u64 8)) (const u64 0))
+                (band (shr (call raw_ld_u64 (add fnaddr (const u64 16))) (const u64 36))
+                      (const u64 15))
+                (band (shr (call raw_ld_u64 fnaddr) (const u64 36))
+                      (const u64 15))))
+      (return (bor (add fnaddr off) tw))) (do))
+    (let cur (add fnaddr off))
+    (if (le idx (const u64 3)) (do
+      (let j (const u64 0))
+      (while (lt j idx) (do
+        (let w0j (call raw_ld_u64 cur))
+        (set cur (call iter_advance (const bool false) cur w0j))
+        (set j (add j (const u64 1)))))
+      (return (call fn_handle_of cur)))
+      (do))
     (let tbl (add fnaddr (shr w1 (const u64 32))))
     (let eb (add tbl (shl (call arr_slot128 fnaddr idx) (const u64 6))))
     (let h0 (call raw_ld_u64 (add eb (const u64 24))))
@@ -2093,7 +2128,6 @@
              (and (eq (call raw_ld_u64 (add eb (const u64 32))) fnaddr)
                   (eq (call raw_ld_u64 (add eb (const u64 40))) idx)))
       (do (return h1)) (do))
-    (let cur (add fnaddr off))
     (let i (const u64 0))
     (while (lt i idx) (do
       (let w0 (call raw_ld_u64 cur))
