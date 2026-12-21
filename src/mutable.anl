@@ -35,9 +35,11 @@
   ;   120 overflow capacity u32 (slots beyond inline 8)
   ;   124 padding
   ;
-  ; Chunks are 8-byte link + 256 nodes (32776 bytes).  Overflow child arrays
-  ; are 8-byte link + cap*8 bytes.  All bytes-handle headers stay zero
-  ; length; reserve() is preceded by syncing the header length in use.
+  ; Node chunks hold an 8-byte link followed by 128-byte nodes; the first
+  ; chunk holds 256 nodes and later chunks grow with the document up to 8192
+  ; nodes (about 1 MB).  Overflow child arrays are 8-byte link + cap*8 bytes.
+  ; All bytes-handle headers stay zero length; reserve() is preceded by
+  ; syncing the header length in use.
 
   (fn m_rl
     (private)
@@ -106,7 +108,13 @@
     (if (or (eq free (const u64 0))
             (gt (add free (const u64 128)) end))
       (do
-        (let ch (bytes.new (const u64 32776)))
+        ; Grow chunk capacity with the document: 256 nodes in the first chunk,
+        ; then one extra node slot per already allocated node up to 1 MB chunks.
+        (let ncnt (call m_rl doc (const u64 80)))
+        (let slots (if (lt ncnt (const u64 256)) (const u64 256)
+                       (if (gt ncnt (const u64 8192)) (const u64 8192) ncnt)))
+        (let csize (add (const u64 8) (shl slots (const u64 7))))
+        (let ch (bytes.new csize))
         (if (le ch (const i64 0)) (do (return (const u64 0))) (do))
         (let data (bytes.data_addr ch))
         (if (eq data (const u64 0))
@@ -115,23 +123,19 @@
         (call m_rs doc (const u64 32) (cast wrap u64 ch))
         (set node (add data (const u64 8)))
         (call m_rs doc (const u64 16) (add node (const u64 128)))
-        (call m_rs doc (const u64 24) (add data (const u64 32768))))
+        (call m_rs doc (const u64 24) (add data csize)))
       (do
         (set node free)
         (call m_rs doc (const u64 16) (add free (const u64 128)))))
     (call m_rs doc (const u64 80) (add (call m_rl doc (const u64 80)) (const u64 1)))
     (call m_rs node (const u64 0) doc)
-    (call m_st32 node (const u64 8) kind)
-    (call m_st32 node (const u64 12) (const u32 0))
-    (call m_st32 node (const u64 16) (const u32 0))
-    (call m_st32 node (const u64 20) (const u32 0))
+    (call m_rs node (const u64 8) (cast wrap u64 kind))
+    (call m_rs node (const u64 16) (const u64 0))
     (call m_rs node (const u64 24) (const u64 0))
-    (call m_st32 node (const u64 32) (const u32 0))
-    (call m_st32 node (const u64 36) (const u32 0))
+    (call m_rs node (const u64 32) (const u64 0))
     (call m_rs node (const u64 40) (const u64 0))
     (call m_rs node (const u64 112) (const u64 0))
-    (call m_st32 node (const u64 120) (const u32 0))
-    (call m_st32 node (const u64 124) (const u32 0))
+    (call m_rs node (const u64 120) (const u64 0))
     (return node))
 
   (fn mut_doc_new
@@ -1670,7 +1674,14 @@
         (if (eq cnode (const u64 0))
           (do (set fail (const bool true)) (set done (const bool true)) (continue))
           (do))
-        (set pg (call m_push_child parent cnode))
+        (let pcnt (cast wrap u64 (call m_ld32 parent (const u64 20))))
+        (if (lt pcnt (const u64 8))
+          (do
+            (call m_rs parent (add (const u64 48) (shl pcnt (const u64 3))) cnode)
+            (call m_st32 parent (const u64 20)
+                  (cast wrap u32 (add pcnt (const u64 1))))
+            (set pg (const i64 0)))
+          (do (set pg (call m_push_child parent cnode))))
         (if (ne pg (const i64 0))
           (do (set fail (const bool true)) (set done (const bool true)) (continue))
           (do))
