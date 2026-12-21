@@ -224,7 +224,7 @@ exported symbols remain available to FFI/ctypes. Value handles returned by
 either path may be passed to exported symbols; iterator structs must be used
 with one consistent path (the inline layout and exported layout differ), and
 value handles may carry a low-bit type tag inside the header path. The header
-inline layout reads internal document/proxy records and is not a stable binary
+inline layout reads internal fast value records and is not a stable binary
 format; use the exported ABI for long-term portability.
 
 Pointer parity was tested against yyjson 0.13.0 with
@@ -529,15 +529,24 @@ same-source benchmark comparison.
 
 - **Opaque handle carrier.** The id returned to C is a `bytes` handle whose
   data block (9152 bytes) stores the DOM handle, input `bytes` handle, cached
-  DOM/input addresses, lazily allocated proxy/side pools, chunks for decoded
-  escaped bytes, a per-document pointer cache, an aligned 256-slot object
-  lookup table with a small trailer of per-document constants (doc/proxy/DOM
-  bases), and the existing path-prefix cache. `free` releases decoded chunks,
-  proxy/side pools, pointer cache, DOM handle, input buffer and carrier.
-  `parse_result` pins the parsed input in native builds, so the input copy
-  must stay alive until `free`. The pooled proxy records carry side pointers,
-  table pointers, packed short string pointer/length pairs, or node addresses;
-  they are read only by the header inline path and exported C ABI helpers.
+  DOM/input addresses, the lazily built fast-value-node base address, the
+  per-document lookup-table base, the pointer cache handles, and the inline
+  path-prefix cache. `free` releases the fast-value block and its chunks,
+  pointer cache, DOM handle, input buffer and carrier. `parse_result` pins the
+  parsed input in native builds, so the input copy must stay alive until
+  `free`.
+- **Fast value nodes (FN) and lookup table.** The first DOM access
+  materializes a per-document block mirroring the DOM nodes as 16-byte
+  records (32 bytes for object-member containers that also need a key offset
+  and first-child tag). Each record holds a packed type/delta/key-length head
+  word and a payload word; object keys are copied once into an aligned key
+  arena inside the block. Strings use a packed `ptr48 | (len << 48)` payload
+  with a `0xffff` sentinel for lengths >= 65535 (length stored at `ptr - 8`);
+  non-member container records keep the first-child tag in bits 36..39.
+  A per-document 8 KiB lookup table (128 slots x 2 entries x 32 B) caches
+  object `(container, key length, 128-bit key fingerprint)` and array
+  `(container, index)` results; the header inline path and exported helpers
+  read and populate the same table with matching semantics.
 - **Temporary path buffers.** Each query copies the C path into a temporary
   `bytes` handle (via `bytes.new_from_raw`), takes a short-lived
   `bytes.as_string` view, calls the corresponding `anjson` function, and frees

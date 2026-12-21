@@ -356,8 +356,8 @@ byte-identical between anjson and yyjson.  The slow `(1,3)` pair is included.
 | `results/evidence_baseline_samples.csv` | 5,250 raw round rows (corpus, workload, config, pass, round, sums, checksums, output length/hash) | `2e89f66751bc194c8512d947fdc3c00747dae4c21bfdccd7fdcac225538925a2` |
 | `results/suites_baseline.json` | Suite tree verification and per-file/aggregate audit counts and mismatch details | `02168c75bd386592192a22e02d718b68368ca94c3e7006c4e670f2d1b33fbc49` |
 | `results/json_builder_baseline.json` | Existing builder benchmark raw rounds and output checks | `6c8bc443b40df5b5769ba2ad99b51eaeef36990d1e33976bf000379d365820cf` |
-| `results/dom_access_evidence.json` | DOM access/iteration/pointer benchmark method, 12 corpora, 48 cells min/median/p10/p90, raw round samples, checksums, hashes | `79c98bf8988c8a0eb48f73f72857732c633f0233cf770aefc3b9b2342fe9aa2d` |
-| `results/dom_access_evidence_samples.csv` | 4,320 raw DOM access round rows | `9ae6017a7546f892257367c55368168050349f2da38eb38dacdf6c9ff8055d6b` |
+| `results/dom_access_evidence.json` | DOM access/iteration/pointer benchmark method, 12 corpora, 48 cells min/median/p10/p90, raw round samples, checksums, hashes | `c5f6db669676011f4433c9c4c1b7a0693ccff82ec0f66e4ba50a97c8eb21314c` |
+| `results/dom_access_evidence_samples.csv` | 4,320 raw DOM access round rows | `fa6731e936a7ab8885ba8d3d00e248ae9f9eacdd2575d254f1a681022ae09919` |
 
 Make targets added: `make fetch-corpora`, `make evidence-suites`,
 `make bench-evidence` (in addition to existing targets).  `make check` (including
@@ -427,17 +427,17 @@ the new AnLang writer driver) passed.
   exact manifest and fetch script make any missing item reproducible when
   network access permits.
 
-## 10. DOM access, iteration and RFC 6901 JSON Pointer C ABI (2026-12-21)
+## 10. DOM access, iteration and RFC 6901 JSON Pointer C ABI (2026-12-22)
 
 Read-only DOM access, stack iterators and `anjson_ptr_get` were added to the
 C ABI (`include/anjson.h`, `src/capi.anl`) with optional header inline fast
 paths. Correctness: `tests/dom_access_yyjson_parity.py` compares **234 paths**
 (195 corpus paths: 39 each on twitter/citm/canada/34k/5m, including misses and
 escaped syntax; plus 39 handcrafted edge paths) against yyjson 0.13.0
-(`yyjson_ptr_getx`): 268/268 aligned; documented argument difference:
+(`yyjson_ptr_getx`): 234/234 aligned; documented argument difference:
 `anjson_ptr_get(doc, NULL, 0)` returns root while `yyjson_ptr_getn(root, NULL,
 0)` rejects NULL. `tests/capi_smoke.py` (1,316 checks) and
-`tests/capi_c_smoke.c` (245 checks, run in both inline and
+`tests/capi_c_smoke.c` (250 checks, run in both inline and
 `ANJSON_NO_FAST_INLINE` ABI-only modes) cover objects/arrays/nesting/empty
 containers/duplicate keys/Unicode+escaped+NUL keys/long strings/numbers/bool/
 null/raw/iterator order/pointer boundaries and mixed inline/exported handles.
@@ -446,20 +446,24 @@ Performance evidence uses the same 12 standard+representative manifest corpora
 as above (SHA-256 verified) and the shared C harness
 `tests/bench/cabi/dom_access_bench.c`; full table, method, hashes and failed
 cells are in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md#dom-access-iteration-and-json-pointer-c-abi-testsbenchbench_dom_accesspy).
-Protocol: 3 alternating passes x 15 rounds per corpus, pinned to a quiet
-P-core, per-corpus iteration counts from the manifest for whole-document
-traversal (`obj`/`arr`), 20-50 paths per corpus for `ptr` (hits+misses),
-15,000 8-op sets/round for `acc`; checksums identical between libraries and
-across rounds. Raw data: `results/dom_access_evidence.json` (sha256
-`79c98bf8988c8a0eb48f73f72857732c633f0233cf770aefc3b9b2342fe9aa2d`) and `results/dom_access_evidence_samples.csv` (4,320 rows; sha256
-`9ae6017a7546f892257367c55368168050349f2da38eb38dacdf6c9ff8055d6b`). Host load was ~6 during both 3x15 groups.
+Protocol: 3 alternating passes x 15 rounds per corpus, pinned to one P-core
+(CPU 6), per-corpus iteration counts from the manifest for
+whole-document traversal (`obj`/`arr`), 20-50 paths per corpus for `ptr`
+(hits+misses), 15,000 8-op sets/round for `acc`; checksums identical between
+libraries and across rounds. Raw data: `results/dom_access_evidence.json`
+(sha256 `c5f6db669676011f4433c9c4c1b7a0693ccff82ec0f66e4ba50a97c8eb21314c`) and `results/dom_access_evidence_samples.csv` (4,320 rows;
+sha256 `fa6731e936a7ab8885ba8d3d00e248ae9f9eacdd2575d254f1a681022ae09919`). Host load average was [9.51, 8.94, 8.98] to [10.32, 9.33, 9.12].
 
-Measured outcome: **29 / 48 cells <= 0.769x** (all 12 `ptr` cells pass,
-0.002x-0.688x; 7/12 `obj`; 7/12 `arr`; 3/12 `acc`). Failed cells are listed
-with real ratios in BENCHMARKS.md; worst is `geojson_geo_countries/acc`
-(1.257x min / 1.193x median). Root causes: `acc` remains proxy/table
-indirection-bound vs yyjson inline 16-byte vals (1.0-1.25x); `obj`/`arr` are
-traffic-bound on the extra proxy pool (0.45-0.97x after moving iterator
-constants to the table trailer); `ptr` wins come from anjson's per-document
-pointer cache vs uncached yyjson pointer resolution. No universal superiority
-is claimed; failures and limits are reported as measured.
+Measured outcome: **43 / 48 cells <= 0.769x** (all 12 `ptr` cells pass;
+11/12 `obj`, 11/12 `arr`, 9/12 `acc`).
+Failed cells are listed with real ratios in BENCHMARKS.md; worst is
+`gemoji_emoji/acc` (1.021x median). Root causes: `acc` uses a per-document 8 KiB lookup table and separate fast
+value record blocks versus yyjson's inline 16-byte values and small-object
+scans, with `gemoji_emoji` all-string 7-key lookups the worst case (0.918x min
+/ 1.021x median), while `npm_typescript` (33-byte long-key path) and
+`geojson_geo_countries` miss by a few percentage points; `citm/arr` and
+`github_openapi/obj` miss the traversal target by ~1.5-4 percentage points
+(container-recursion branch and 16/32-byte record traffic under shared-host
+load ~9.5-10); `ptr` wins come from the per-document pointer cache versus
+uncached yyjson pointer resolution. No universal superiority is claimed;
+failures and limits are reported as measured.

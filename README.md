@@ -335,6 +335,12 @@ parse ratio above 0.769x is the 34KB fixture at 0.848x (still about 15%
 ahead); 5MB is 0.452x. See VALIDATION.md for parse+free, AnLang direct,
 INSITU/pool, RSS, checksums and caveats.
 
+The C ABI DOM access/iteration/JSON Pointer benchmark (`make bench-dom-access`,
+12 manifest corpora, 48 cells: pointer get, object/array traversal, typed
+access) records **43/48 cells <=0.769x** of yyjson in the latest 3x15 run
+(host load ~9.5-10, pinned to one P-core); failed cells and real ratios are
+listed in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
+
 ## Status
 
 Pre-1.0 and under active development. All suites pass on Linux x86_64 with the
