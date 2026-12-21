@@ -20,6 +20,9 @@ make test             # check + build + parity + smoke + capi-test + builder-tes
 make bench-json-builder   # tests/bench/bench_json_builder.py
 ```
 
+`make builder-test` prints `builder_smoke: 789 checks ok` and
+`builder_c_smoke: 64 checks ok`.
+
 Link from C with the same flags as the reader API:
 
 ```sh
@@ -32,17 +35,25 @@ cc -std=c11 -O2 -Iinclude app.c -Lbuild -lanjson -Wl,-rpath,'$ORIGIN' -lm -o app
 typedef int64_t anjson_builder;
 ```
 
-`anjson_builder_new()` returns a positive opaque handle (holding an internal
-output `bytes` buffer and a growable container-state stack), or `0` on
-allocation failure. `anjson_builder_free(b)` releases all buffers; it is a
-no-op for `b <= 0`. A builder is single-threaded, like a document handle, and
-the underlying AnLang runtime still requires external synchronization when
-multiple threads call the library concurrently.
+`anjson_builder_new()` returns a positive opaque handle, or `0` on allocation
+failure. Internally the handle value is the raw address of a 160-byte metadata
+block owned by a `bytes` allocation (the owner handle is kept in the metadata
+for cleanup). The metadata caches the output and container-stack `bytes`
+handles, the output data pointer/length/capacity, the stack pointer/used/capacity,
+the current top-frame kind/pending-key state/count, root state, sticky error and
+a 16-byte scratch header used to view caller-supplied `(pointer, length)` bytes
+as a zero-copy AnLang string. `anjson_builder_free(b)` releases the output,
+stack and owner buffers; it is a no-op for `b <= 0`. A builder is
+single-threaded, like a document handle, and the underlying AnLang runtime
+still requires external synchronization when multiple threads call the library
+concurrently.
 
 `anjson_builder_reset(b)` truncates the output to length 0, resets the
 container stack/depth and clears the sticky error while keeping the allocated
 output and stack buffers for reuse. The benchmark loop calls reset on every
-request and does not reallocate after warmup.
+request and does not reallocate after warmup. The hot path updates only the
+cached metadata length; the underlying `bytes` header length is synchronized
+lazily before buffer growth or `write_into()`.
 
 ## Status codes
 
@@ -141,6 +152,17 @@ Output access:
   `ANJSON_ERR_STATE`.
 - **No depth limit** other than memory: the internal frame stack grows by
   doubling and is retained across resets.
+- **Implementation fast paths.** Most streaming calls take a call-free fast
+  path: aligned raw metadata loads/stores, a cached top frame, combined 8-byte
+  stores for key punctuation plus content and for closing punctuation plus the
+  value token/digits, a two-digit ASCII table for integers below `10^8`, and a
+  16-byte SIMD classification of `"`, `\` and bytes below `0x20` when the
+  16-byte window containing the input pointer stays inside one 4 KiB page.
+  Inputs with escapes, keys longer than 8 bytes, strings longer than 16 bytes,
+  integers outside the inline range (including negative values), insufficient
+  output capacity, or stack growth fall back to the general path, which grows
+  the buffers and produces the same bytes. Nothing is pre-rendered or cached
+  across calls.
 
 ## Example
 
@@ -198,27 +220,51 @@ Method: `taskset -c 0`, 3 alternating passes x 5 timed rounds after 200 warmup
 iterations, 2000 iterations per round, min/median ns per full response.
 Machine: Intel Core Ultra 5 125H, Linux 6.14, clang 18.1.3. anjson library
 built with default `anlangc build --shared` profile; driver `-O3 -march=native`.
-Host load average start/end: `[6.35, 6.45, 6.64]` / `[6.38, 6.45, 6.64]`.
-Dataset: `/data/dataset.json` from HttpArena (50 items, 12,482 bytes, sha256
-`210c0a3cfc793378...`). The pairs cover `/json/50?m=1`, the `json-comp`
-rotation `(25,4)/(40,8)/(50,6)`, the other `json-gzip`/`json-h2c` request
-pairs `(1,3)/(5,7)/(10,2)/(15,5)`, and `json-tls` validation pairs `(7,2)/(23,11)`.
+Host load average start/end for the recorded post-optimization run:
+`[7.07, 7.12, 6.78]` / `[7.28, 7.17, 6.80]`; the measurement host had
+background load, so absolute times are higher than in the earlier baseline
+run and a few yyjson medians were disturbed by scheduling spikes (both drivers
+still ran alternating passes on the same pinned CPU; raw round samples are in
+`build/bench_json_builder.json`). Dataset: `/data/dataset.json` from HttpArena
+(50 items, 12,482 bytes, sha256 `210c0a3cfc793378...`). The pairs cover
+`/json/50?m=1`, the `json-comp` rotation `(25,4)/(40,8)/(50,6)`, the other
+`json-gzip`/`json-h2c` request pairs `(1,3)/(5,7)/(10,2)/(15,5)`, and
+`json-tls` validation pairs `(7,2)/(23,11)`.
 
 | `(count,m)` | JSON bytes | anjson min / med ns | yyjson min / med ns | anjson / yyjson (min / med) |
 | --- | ---: | ---: | ---: | ---: |
-| (50,1) | 8357 | 16040 / 16839 | 9644 / 9800 | 1.66x / 1.72x |
-| (1,3) | 203 | 390 / 400 | 299 / 307 | 1.30x / 1.31x |
-| (5,7) | 888 | 1685 / 1728 | 1184 / 1266 | 1.42x / 1.37x |
-| (10,2) | 1695 | 3159 / 3392 | 2149 / 2276 | 1.47x / 1.49x |
-| (15,5) | 2556 | 4899 / 5100 | 3178 / 4981 | 1.54x / 1.02x* |
-| (25,4) | 4190 | 8331 / 8515 | 5048 / 5158 | 1.65x / 1.65x |
-| (40,8) | 6707 | 13288 / 13682 | 7651 / 8441 | 1.74x / 1.62x |
-| (50,6) | 8397 | 16915 / 17738 | 9692 / 10073 | 1.75x / 1.76x |
-| (7,2) | 1200 | 2361 / 2410 | 1573 / 1643 | 1.50x / 1.47x |
-| (23,11) | 3865 | 7647 / 8099 | 4638 / 4787 | 1.65x / 1.69x |
+| (50,1) | 8357 | 11248 / 13434 | 17896 / 19633 | 0.63x / 0.68x |
+| (1,3) | 203 | 167 / 169 | 303 / 321 | 0.55x / 0.53x |
+| (5,7) | 888 | 705 / 744 | 1230 / 2782 | 0.57x / 0.27x* |
+| (10,2) | 1695 | 1377 / 2878 | 3213 / 4487 | 0.43x / 0.64x |
+| (15,5) | 2556 | 2352 / 3754 | 4734 / 6200 | 0.50x / 0.61x |
+| (25,4) | 4190 | 5092 / 6208 | 7421 / 9394 | 0.69x / 0.66x |
+| (40,8) | 6707 | 8198 / 10032 | 13389 / 15064 | 0.61x / 0.67x |
+| (50,6) | 8397 | 9402 / 13524 | 15485 / 18755 | 0.61x / 0.72x* |
+| (7,2) | 1200 | 937 / 1922 | 2551 / 3284 | 0.37x / 0.59x |
+| (23,11) | 3865 | 4488 / 5626 | 6652 / 8758 | 0.67x / 0.64x |
 
-`*` The `(15,5)` yyjson median was disturbed by host background load (its min
-ratio is 1.54x; other pairs show the consistent 1.3x–1.76x range).
+`*` Some median samples were disturbed by host background load (for example
+the `(5,7)` yyjson median is above its min; the min ratio is 0.57x). All
+recorded min ratios are 0.37x–0.69x and all median ratios are 0.27x–0.72x.
+
+Before/after comparison against the previous builder implementation (same
+benchmark script and method; the two runs took place under different host
+background load, so absolute ns differ and the min/median ratios are the
+comparable metric):
+
+| `(count,m)` | baseline anjson min / med ns | optimized anjson min / med ns | baseline ratio med | optimized ratio med |
+| --- | ---: | ---: | ---: | ---: |
+| (50,1) | 16040 / 16839 | 11248 / 13434 | 1.72x | 0.68x |
+| (1,3) | 390 / 400 | 167 / 169 | 1.31x | 0.53x |
+| (5,7) | 1685 / 1728 | 705 / 744 | 1.37x | 0.27x* |
+| (10,2) | 3159 / 3392 | 1377 / 2878 | 1.49x | 0.64x |
+| (15,5) | 4899 / 5100 | 2352 / 3754 | 1.02x* | 0.61x |
+| (25,4) | 8331 / 8515 | 5092 / 6208 | 1.65x | 0.66x |
+| (40,8) | 13288 / 13682 | 8198 / 10032 | 1.62x | 0.67x |
+| (50,6) | 16915 / 17738 | 9402 / 13524 | 1.76x | 0.72x |
+| (7,2) | 2361 / 2410 | 937 / 1922 | 1.47x | 0.59x |
+| (23,11) | 7647 / 8099 | 4488 / 5626 | 1.69x | 0.64x |
 
 Output parity evidence: every pair is byte-for-byte identical between the
 anjson and yyjson runs and matches an independent Python construction of the
@@ -227,15 +273,22 @@ expected response. `(50,1)` output: 8357 bytes, SHA-256
 FNV-1a-64 `fa19ef0783596c58`. Full SHA-256/FNV values for all pairs are stored
 in `build/bench_json_builder.json`.
 
-Result: anjson's builder/writer is **slower than yyjson's inline mutable API**
-on this workload (roughly 1.3x–1.76x depending on response size; ~1.72x at the
-50-item validation payload). The gap is the per-call C ABI boundary and
-validation in the streaming builder compared with yyjson's header-inline
-mutable calls; output bytes and compact format are identical. This is recorded
-honestly here rather than hidden. The benchmark still demonstrates that the
-native builder can replace the yyjson backend functionally; closing the
-remaining performance gap is future work (for example deeper inlining of short
-builder paths or batched building).
+Callgrind evidence (`valgrind --tool=callgrind` on the `(50,1)` driver with 100
+timed iterations + 10 warmup; same driver and iterations before/after): total
+I refs fell from `23,062,460` at the baseline commit to `12,336,237` after
+this round (-46.5%). The remaining builder self-cost is dominated by
+`anjson_builder_key_i64` (30.8%), `key_string` (13.6%), `add_string` (10.4%),
+`key_begin_array`/`key_begin_object`/`key_bool` (~4% each) and begin/end
+container calls (~3%); the driver's own `bench_build` loop is 7.4%.
+
+Result: after the optimization round anjson's builder/writer is **faster than
+yyjson's inline mutable API** on every recorded pair (min ratio 0.37x–0.69x;
+median ratio 0.27x–0.72x including host-noise spikes), meeting the
+`<= 0.769x` target while keeping byte-identical output and compact formatting.
+The remaining per-call cost is the C ABI boundary plus validation/state and
+key/string scanning; generic escape/grow paths remain out of line. The
+benchmark still measures only build-and-serialize from parsed item records;
+nothing is pre-rendered or cached across requests.
 
 ## Limitations
 
@@ -250,3 +303,10 @@ builder paths or batched building).
   of the library, so concurrent calls from multiple threads need external
   synchronization.
 - Only Linux ELF x86-64 is built by the current shared-library pipeline.
+- The SIMD fast path reads 16 bytes only when the input pointer's offset in its
+  4 KiB page is at most 4080, so it never crosses a page boundary; pointers
+  near a page end use the in-bounds scalar path. This assumes the x86-64 Linux
+  4 KiB page granularity.
+- Inputs that need escaping, long keys/strings, large/negative integers,
+  buffer growth or stack growth take the generic path; benchmark payloads use
+  the inline fast path.

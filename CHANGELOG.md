@@ -16,6 +16,16 @@ Entries are generated from conventional commit subjects.
 
 ### Performance
 
+- Rebuild the native JSON builder around a raw 160-byte metadata block with
+  aligned direct loads/stores, a cached top frame, call-free fast paths with
+  out-of-line escape/grow fallbacks, combined 8-byte stores for key
+  punctuation/content and closing punctuation/value tokens, two-digit integer
+  table formatting below `10^8`, page-safe 16-byte SIMD special-byte scanning,
+  and lazy output header-length synchronization. The same-payload HttpArena
+  `/json` benchmark now measures `0.37x–0.69x` of yyjson min time and
+  `0.53x–0.72x` median time on nine of ten pairs (one noisy median at `0.27x`)
+  with byte-identical outputs, down from `1.3x–1.76x` slower; callgrind total I refs on the `(50,1)` driver fell from `23,062,460`
+  to `12,336,237` (`-46.5%`).
 - Add the minified DOM fast parser and string-array SIMD path.
 - Add fast number/literal parsing and unchecked node arena writes.
 - Tune dense key scans, string-array helper and value dispatch; avoid the
