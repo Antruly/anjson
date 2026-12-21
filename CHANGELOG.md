@@ -16,6 +16,13 @@ Entries are generated from conventional commit subjects.
 
 ### Performance
 
+- Optimize the standard-corpus C API path: resolve pointer paths directly on
+  the raw DOM arena, cache query prefixes per document, remove the old
+  segment-table cache from the hot path, and trim object key scans.
+- Pack DOM node kind/key metadata and key-offset words into one 64-bit write,
+  move parser context fields to handle cells to reduce spills, tighten SIMD
+  number-window validation, and record array chunk-table candidates only for
+  subtrees large enough to use tables.
 - Add the minified DOM fast parser and string-array SIMD path.
 - Add fast number/literal parsing and unchecked node arena writes.
 - Tune dense key scans, string-array helper and value dispatch; avoid the

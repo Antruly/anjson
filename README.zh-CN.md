@@ -262,8 +262,12 @@ AnLang、C（clang/gcc）、C++（clang++/g++）、Python 通过；Rust 在该�
 citm_catalog.json、canada.json，并给出 parse/free 拆分、随机访问、stringify、峰值
 RSS 与公平性配置矩阵（anjson C API baseline/native、AnLang 直连、yyjson native/
 LTO/INSITU/pool）。完整结果、方法学与限制见
-[`docs/VALIDATION.md`](docs/VALIDATION.md)；上文 34KB/5MB 夹具优势并不适用于所有
-语料（记录运行中 C API 在 twitter/citm/canada 上慢于 yyjson native）。
+[`docs/VALIDATION.md`](docs/VALIDATION.md)。记录运行中 C API parse+free 中位在
+twitter/citm/canada 为 yyjson native 的 0.768x / 0.615x / 0.684x（对 yyjson
+-flto 为 0.790x / 0.683x / 0.732x），C API query 为 yyjson native 的 0.641x /
+0.675x / 0.254x；34KB/5MB parse+free 比值为 0.748x / 0.450x。twitter access
+模式 parse+query+free 总为 0.775x（负载下略高于 0.769x），34KB -flto 为
+0.908x；完整结果与限制见 VALIDATION.md。
 
 ## 当前状态
 

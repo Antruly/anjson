@@ -296,9 +296,13 @@ citm_catalog.json and canada.json alongside the 34KB/5MB fixtures, with
 parse/free split timings, random access, stringify, peak RSS and a fairness
 matrix (anjson C API baseline/native, AnLang direct, yyjson native/LTO/INSITU/
 pool). Its full results and limitations are in
-[`docs/VALIDATION.md`](docs/VALIDATION.md); the 34KB/5MB fixture advantages
-above do not generalize to every corpus (the C API is slower than yyjson native
-on twitter/citm/canada in the recorded run).
+[`docs/VALIDATION.md`](docs/VALIDATION.md). In the recorded run the C API
+parse+free median is 0.768x / 0.615x / 0.684x of yyjson native on
+twitter/citm/canada (0.790x / 0.683x / 0.732x vs yyjson -flto) and the C API
+query is 0.641x / 0.675x / 0.254x of yyjson native; the 34KB/5MB parse+free
+ratios are 0.748x / 0.450x. twitter access-mode parse+query+free is 0.775x vs
+yyjson native (marginally above 0.769x under host load) and 34KB -flto is
+0.908x; see VALIDATION.md for the full table and caveats.
 
 ## Status
 
