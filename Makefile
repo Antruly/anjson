@@ -20,7 +20,7 @@ BENCH_ANL := tests/bench/json/bench.anl \
 .PHONY: all check build test parity smoke bench bench-cabi bench-corpora \
         bench-evidence json-testsuite-test fuzz-json lib capi-test builder-test \
         yyjson-compat yyjson-compat-test bench-yyjson-compat bench-json-builder \
-        fetch-corpora evidence-suites clean
+        fetch-corpora evidence-suites bench-dom-access dom-access-parity clean
 
 all: build
 
@@ -48,7 +48,10 @@ capi-test: lib
 	@if command -v $(CC) >/dev/null 2>&1; then \
 		$(CC) -std=c11 -O2 -Iinclude tests/capi_c_smoke.c -L$(BUILD) -lanjson \
 			-Wl,-rpath,'$$ORIGIN' -lm -o $(BUILD)/capi_c_smoke && \
-		./$(BUILD)/capi_c_smoke; \
+		./$(BUILD)/capi_c_smoke && \
+		$(CC) -std=c11 -O2 -DANJSON_NO_FAST_INLINE -Iinclude tests/capi_c_smoke.c \
+			-L$(BUILD) -lanjson -Wl,-rpath,'$$ORIGIN' -lm -o $(BUILD)/capi_c_smoke_abi && \
+		./$(BUILD)/capi_c_smoke_abi; \
 	else \
 		echo "capi-test: C compiler '$(CC)' not found; skipped C smoke"; \
 	fi
@@ -93,6 +96,14 @@ bench: prepare
 
 bench-cabi: lib prepare
 	python3 tests/bench/bench_cabi_ffi.py
+
+bench-dom-access: lib prepare
+	python3 tests/bench/bench_dom_access.py \
+		--json-out results/dom_access_evidence.json \
+		--csv-out results/dom_access_evidence_samples.csv
+
+dom-access-parity: lib prepare
+	python3 tests/dom_access_yyjson_parity.py
 
 bench-yyjson-compat: yyjson-compat prepare
 	python3 tests/bench/bench_yyjson_compat.py

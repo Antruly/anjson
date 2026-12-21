@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""DOM access benchmark: anjson C ABI vs yyjson 0.13.0 on five corpora.
+"""DOM access benchmark: anjson C ABI vs yyjson 0.13.0 on evidence corpora.
+
+Inputs come from tests/bench/evidence/manifest.json: the 12 standard +
+representative third-party corpora (stress fixtures are opt-in).  Each corpus
+is SHA-256/size verified against the manifest before benchmarking.
 
 Same C harness (tests/bench/cabi/dom_access_bench.c) is compiled twice:
   * anjson: -DUSE_ANJSON, linked against build/libanjson.so
@@ -7,7 +11,7 @@ Same C harness (tests/bench/cabi/dom_access_bench.c) is compiled twice:
 
 Workloads per corpus (same path/access sets and checksums for both):
   ptr : anjson_ptr_get vs yyjson_ptr_getn over a fixed 20-50 path set
-        (nested/array/escaped-syntax/miss paths)
+        (nested/array/escaped-key/miss paths)
   obj : full-document traversal counting/hashing every object entry via
         anjson_obj_iter vs yyjson_obj_iter
   arr : full-document traversal counting/hashing every array element via
@@ -15,24 +19,29 @@ Workloads per corpus (same path/access sets and checksums for both):
   acc : typed access mix (doc_root + obj_get/arr_get chain + typed getters),
         repeated on the same fixed fields (object/array lookup caches warm)
 
-Protocol: pinned to one CPU with taskset when available, warmup per mode, then
-3 alternating passes x 15 rounds (default), reporting min/median ns per unit
-and anjson/yyjson ratios. Host load average before/after and raw round
-samples are written to build/bench_dom_access.json.
+Protocol: pinned to one CPU with taskset when available, per-corpus warmup,
+3 alternating passes x 15 rounds (default), reporting min/median/p10/p90 ns
+per unit and anjson/yyjson ratios. Raw per-round samples, host load, corpus
+and library/compiler hashes are written to results/ JSON and CSV.
 """
 import argparse
+import csv
+import hashlib
 import json
 import os
+import platform
 import shutil
 import statistics
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = ROOT / "build"
 CABI = ROOT / "tests" / "bench" / "cabi"
+MANIFEST = ROOT / "tests" / "bench" / "evidence" / "manifest.json"
 STD = Path(os.environ.get("ANLANG_STD", "/home/zwy/projects/anjson-refs/toolchain/std"))
 ANLANGC = Path(os.environ.get("ANLANGC", "/home/zwy/projects/anjson-refs/toolchain/anlangc"))
 ENV = dict(os.environ)
@@ -42,6 +51,8 @@ import bench_dom_parity as bdp  # noqa: E402
 import bench_corpora as bc  # noqa: E402
 
 TARGET = 0.769
+CSV_FIELDS = ["corpus", "category", "mode", "backend", "pass", "round",
+              "elapsed_ns", "units", "ns_per_unit", "checksum"]
 
 
 def load_avg():
@@ -50,6 +61,95 @@ def load_avg():
         return [round(a, 2), round(b, 2), round(c, 2)]
     except OSError:
         return None
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def cmd_first_line(cmd):
+    try:
+        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           timeout=20)
+        return r.stdout.decode("utf-8", "replace").strip().splitlines()[0]
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def pick_quiet_cpu():
+    """Pick an idle P-core (avoiding busy SMT siblings) when the host exposes
+    Linux cpufreq/topology; fall back to bench_corpora.pick_cpu()."""
+    taskset = shutil.which("taskset")
+    if not taskset or not Path("/proc/stat").is_file():
+        return bdp.pick_cpu()
+    try:
+        cpus = sorted(os.sched_getaffinity(0))
+
+        def read_stat():
+            out = {}
+            for ln in open("/proc/stat"):
+                if ln.startswith("cpu") and ln[3].isdigit():
+                    parts = ln.split()
+                    out[int(parts[0][3:])] = list(map(int, parts[1:]))
+            return out
+
+        def read_freqs():
+            freqs = {}
+            for c in cpus:
+                fp = Path(f"/sys/devices/system/cpu/cpu{c}/cpufreq/cpuinfo_max_freq")
+                try:
+                    freqs[c] = int(fp.read_text().strip())
+                except OSError:
+                    pass
+            return freqs
+
+        def siblings(c):
+            fp = Path(f"/sys/devices/system/cpu/cpu{c}/topology/thread_siblings_list")
+            try:
+                spec = fp.read_text().strip()
+            except OSError:
+                return [c]
+            out = []
+            for part in spec.split(","):
+                if "-" in part:
+                    a, b = part.split("-")
+                    out.extend(range(int(a), int(b) + 1))
+                elif part.isdigit():
+                    out.append(int(part))
+            return out or [c]
+
+        a = read_stat()
+        time.sleep(0.15)
+        b = read_stat()
+        util = {}
+        for c in cpus:
+            if c in a and c in b:
+                d = [y - x for x, y in zip(b[c], a[c])]
+                idle = d[3] + (d[4] if len(d) > 4 else 0)
+                tot = sum(d)
+                util[c] = 1.0 - (idle / tot if tot > 0 else 0.0)
+        freqs = read_freqs()
+        maxf = max(freqs.values()) if freqs else None
+        cands = cpus
+        if maxf is not None and any(v == maxf for v in freqs.values()):
+            # Prefer full-speed P-cores; keep slower cores as fallback only.
+            pcs = [c for c in cpus if freqs.get(c) == maxf]
+            if pcs:
+                cands = pcs
+        def score(c):
+            u = util.get(c, 0.0)
+            sib = [x for x in siblings(c) if x != c and x in util]
+            if sib:
+                u = max(u, max(util[x] for x in sib))
+            return (u, c)
+        best = min(cands, key=score)
+        return (taskset, str(best))
+    except Exception:  # noqa: BLE001
+        return bdp.pick_cpu()
 
 
 def run_capture(cmd, env=None):
@@ -65,11 +165,24 @@ def compile_cmd(cmd):
         raise SystemExit(1)
 
 
+def percentile(sorted_vals, p):
+    n = len(sorted_vals)
+    if n == 0:
+        return 0.0
+    if n == 1:
+        return sorted_vals[0]
+    pos = (n - 1) * (p / 100.0)
+    lo = int(pos)
+    hi = min(lo + 1, n - 1)
+    frac = pos - lo
+    return sorted_vals[lo] * (1.0 - frac) + sorted_vals[hi] * frac
+
+
 def ptr_escape(token: bytes) -> bytes:
     return token.replace(b"~", b"~0").replace(b"/", b"~1")
 
 
-def gen_paths(obj, limit=34):
+def gen_paths(obj, limit=44):
     paths = []
     seen = set()
 
@@ -77,6 +190,8 @@ def gen_paths(obj, limit=34):
         if p not in seen and len(paths) < limit:
             seen.add(p)
             paths.append(p)
+            return True
+        return False
 
     def walk(v, prefix, depth):
         if len(paths) >= limit or depth > 10:
@@ -116,7 +231,7 @@ def corpus_misses(cid):
         "canada": b"/features/999999/properties/name",
         "34k": b"/items/999999/id",
         "5m": b"/items/999999/id",
-    }[cid]
+    }.get(cid, b"/0/__missing__")
     return [b"/__missing__", b"/__missing__/nested", miss2,
             b"/__missing~1key", b"/__missing~0key"]
 
@@ -217,7 +332,6 @@ def gen_ops(obj, max_unique=6):
     if not found:
         return [("t", [])]
     ops = list(found)
-    # Repeat the first hot field so repeated same-field lookups dominate too.
     ops.append(found[0])
     ops.append(found[0])
     return ops
@@ -254,20 +368,21 @@ def check_lib():
 
 
 def compile_bins(tmp, yy_src):
+    clang = os.environ.get("ANLANG_CLANG", "clang")
     anl_exe = tmp / "dom_bench_anjson"
     compile_cmd([
-        os.environ.get("ANLANG_CLANG", "clang"), "-std=c11", "-O3",
-        "-march=native", "-DUSE_ANJSON", f"-I{ROOT / 'include'}",
-        str(CABI / "dom_access_bench.c"), "-L", str(BUILD), "-lanjson",
-        f"-Wl,-rpath,{BUILD}", "-lm", "-o", str(anl_exe),
+        clang, "-std=c11", "-O3", "-march=native", "-DUSE_ANJSON",
+        f"-I{ROOT / 'include'}", str(CABI / "dom_access_bench.c"),
+        "-L", str(BUILD), "-lanjson", f"-Wl,-rpath,{BUILD}", "-lm",
+        "-o", str(anl_exe),
     ])
     yy_exe = tmp / "dom_bench_yyjson"
     compile_cmd([
-        os.environ.get("ANLANG_CLANG", "clang"), "-std=c11", "-O3",
-        "-march=native", f"-I{yy_src}", str(CABI / "dom_access_bench.c"),
-        str(yy_src / "yyjson.c"), "-lm", "-o", str(yy_exe),
+        clang, "-std=c11", "-O3", "-march=native", f"-I{yy_src}",
+        str(CABI / "dom_access_bench.c"), str(yy_src / "yyjson.c"),
+        "-lm", "-o", str(yy_exe),
     ])
-    return anl_exe, yy_exe
+    return anl_exe, yy_exe, clang
 
 
 def parse_output(stdout, rounds):
@@ -281,20 +396,62 @@ def parse_output(stdout, rounds):
     return out
 
 
+def load_specs(tmp, args):
+    manifest = json.loads(MANIFEST.read_text())
+    corpora_dir = bc.find_corpora_dir()
+    wanted = set(args.ids.split(",")) if args.ids else None
+    specs = []
+    for item in manifest["corpora"]:
+        cid = item["id"]
+        if wanted and cid not in wanted:
+            continue
+        if not wanted:
+            if item.get("category") not in ("standard", "representative"):
+                continue
+            if not item.get("representative", True):
+                continue
+        if item.get("category") == "stress" or item.get("file") is None:
+            if not args.include_stress and not wanted:
+                continue
+            path = tmp / f"doc_{cid}.json"
+            if cid == "34k":
+                path.write_bytes(bdp.make_doc_34k())
+            elif cid == "5m":
+                path.write_bytes(bdp.make_doc_5mb())
+            else:
+                continue
+        else:
+            path = corpora_dir / item["file"]
+            if not path.is_file():
+                raise SystemExit(
+                    f"missing corpus {path}; run tests/bench/fetch_corpora.py")
+            if sha256_file(path) != item["sha256"]:
+                raise SystemExit(f"sha256 mismatch for corpus {cid} ({path})")
+            if path.stat().st_size != item["bytes"]:
+                raise SystemExit(f"size mismatch for corpus {cid} ({path})")
+        specs.append((cid, path, item))
+    if not specs:
+        raise SystemExit("no corpora selected")
+    return specs
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--passes", type=int, default=3)
     ap.add_argument("--rounds", type=int, default=15)
-    ap.add_argument("--json-out", default=str(BUILD / "bench_dom_access.json"))
+    ap.add_argument("--ids", default="", help="comma-separated manifest corpus ids")
+    ap.add_argument("--include-stress", action="store_true",
+                    help="also run generated 34k/5m stress fixtures")
+    ap.add_argument("--json-out", default=str(ROOT / "results" / "dom_access_evidence.json"))
+    ap.add_argument("--csv-out", default=str(ROOT / "results" / "dom_access_evidence_samples.csv"))
     ap.add_argument("--ptr-scale", type=float, default=1.0)
-    ap.add_argument("--iter-scale", type=float, default=1.0)
     ap.add_argument("--acc-scale", type=float, default=1.0)
     args = ap.parse_args()
     args.passes = max(3, args.passes)
     args.rounds = max(1, args.rounds)
 
     load_start = load_avg()
-    pin = bdp.pick_cpu()
+    pin = pick_quiet_cpu()
     print(f"pinned CPU: {pin[1] if pin else 'unpinned'}")
     if load_start:
         print(f"host load average at start: {load_start}")
@@ -302,50 +459,77 @@ def main():
     if not yy_src:
         print("yyjson source not found; benchmark skipped")
         return 1
-    check_lib()
+    lib = check_lib()
     tmp = Path(tempfile.mkdtemp(prefix="anljsondomaccess-"))
-    anl_exe, yy_exe = compile_bins(tmp, yy_src)
+    anl_exe, yy_exe, clang = compile_bins(tmp, yy_src)
+    specs = load_specs(tmp, args)
 
-    # Standard corpora + generated 34k/5m reference fixtures.
-    corpora_dir = bc.find_corpora_dir()
-    specs = []
-    for item in bc.STANDARD_CORPORA:
-        p = corpora_dir / item["file"]
-        if not p.is_file():
-            raise SystemExit(f"missing standard corpus {p}; set JSON_CORPORA_DIR")
-        specs.append((item["id"], p))
-    p34 = tmp / "doc_34k.json"
-    p34.write_bytes(bdp.make_doc_34k())
-    p5 = tmp / "doc_5m.json"
-    p5.write_bytes(bdp.make_doc_5mb())
-    specs += [("34k", p34), ("5m", p5)]
+    try:
+        clang_version = subprocess.run([clang, "--version"], stdout=subprocess.PIPE,
+                                       stderr=subprocess.STDOUT).stdout.decode(
+                                           "utf-8", "replace").splitlines()[0]
+    except Exception:  # noqa: BLE001
+        clang_version = None
+    try:
+        anlangc_version = subprocess.run([str(ANLANGC), "--version"],
+                                         stdout=subprocess.PIPE,
+                                         stderr=subprocess.STDOUT).stdout.decode(
+                                             "utf-8", "replace").strip().splitlines()[0]
+    except Exception:  # noqa: BLE001
+        anlangc_version = None
+    try:
+        git_head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(ROOT),
+                                  stdout=subprocess.PIPE).stdout.decode().strip()
+    except Exception:  # noqa: BLE001
+        git_head = None
 
     results = {
         "method": {
+            "manifest": str(MANIFEST.relative_to(ROOT)),
             "pinned_cpu": pin[1] if pin else None,
             "passes": args.passes,
             "rounds_per_pass": args.rounds,
-            "order": "alternating anjson/yyjson per pass",
+            "order": "alternating anjson/yyjson per pass (odd passes reversed)",
             "c_flags": "-std=c11 -O3 -march=native",
             "libanjson": "anlangc build --shared src/capi.anl (default profile)",
             "target_ratio": TARGET,
             "load_avg_start": load_start,
             "load_avg_end": None,
             "yyjson_src": str(yy_src),
+            "sha256": {
+                "libanjson.so": sha256_file(lib),
+                "include/anjson.h": sha256_file(ROOT / "include" / "anjson.h"),
+                "src/capi.anl": sha256_file(ROOT / "src" / "capi.anl"),
+                "src/anjson.anl": sha256_file(ROOT / "src" / "anjson.anl"),
+                "yyjson.c": sha256_file(yy_src / "yyjson.c"),
+                "yyjson.h": sha256_file(yy_src / "yyjson.h"),
+            },
+            "compilers": {
+                "clang": clang_version,
+                "anlangc_version": anlangc_version,
+                "anlangc_sha256": sha256_file(ANLANGC) if ANLANGC.is_file() else None,
+            },
+            "git_head": git_head,
+            "platform": platform.platform(),
+            "cpu_count": os.cpu_count(),
         },
         "inputs": {},
         "results": {},
         "derived": {},
     }
+    csv_rows = []
 
-    for cid, cpath in specs:
+    for cid, cpath, meta in specs:
         raw = cpath.read_bytes()
         obj = json.loads(raw.decode("utf-8"))
-        paths = gen_paths(obj)
+        hits = gen_paths(obj, limit=44)
         misses = corpus_misses(cid)
-        paths = paths + misses
+        paths = hits + misses
         if len(paths) > 50:
-            paths = paths[:44] + misses
+            paths = paths[:45] + misses
+        if len(paths) < 20:
+            raise SystemExit(f"corpus {cid}: only {len(paths)} paths, expected 20-50")
+        escaped_hits = sum(1 for p in hits if b"~0" in p or b"~1" in p)
         paths_file = tmp / f"paths_{cid}.hex"
         paths_file.write_text("\n".join(p.hex() for p in paths) + "\n", encoding="ascii")
         ops = hot_ops(cid, obj) or gen_ops(obj)
@@ -353,19 +537,30 @@ def main():
         ops_file.write_text("\n".join(
             " ".join([k] + steps) for k, steps in ops) + "\n", encoding="ascii")
         nodes = count_nodes(obj, cap=200000)
-        ptr_iters = max(500, int(300000 / max(1, len(paths)) * args.ptr_scale))
-        iter_iters = max(5, int(2000000 / max(1, nodes) * args.iter_scale))
-        acc_iters = max(1000, int(30000 * args.acc_scale))
+        base = max(1, int(meta.get("bench", {}).get("iters", 1)))
+        warm = max(1, int(meta.get("bench", {}).get("warmup", 2)))
+        ptr_iters = max(500, int(100000 / max(1, len(paths)) * args.ptr_scale))
+        iter_iters = base
+        acc_iters = max(1000, int(15000 * args.acc_scale))
         if cid == "5m":
-            iter_iters = max(2, int(1000000 / max(1, nodes) * args.iter_scale))
+            iter_iters = max(2, base)
         iters = {"ptr": ptr_iters, "obj": iter_iters, "arr": iter_iters,
                  "acc": acc_iters}
         results["inputs"][cid] = {
-            "bytes": len(raw), "paths": len(paths), "ops": len(ops),
+            "file": meta.get("file") or f"generated:{cid}",
+            "category": meta.get("category", "generated"),
+            "representative": bool(meta.get("representative", True)),
+            "sha256": sha256_file(cpath),
+            "bytes": len(raw), "manifest_iters": base, "warmup": warm,
+            "paths": len(paths), "path_hits": len(hits),
+            "path_misses": len(misses), "escaped_key_hits": escaped_hits,
+            "paths_hex": [p.hex() for p in paths],
+            "ops": len(ops), "ops_spec": [" ".join([k] + steps) for k, steps in ops],
             "est_nodes": nodes, "iters": iters,
         }
-        print(f"corpus {cid}: {len(raw)} bytes, {len(paths)} paths, {len(ops)} ops, "
-              f"iters={iters}")
+        print(f"corpus {cid} [{meta.get('category')}]: {len(raw)} bytes, "
+              f"{len(paths)} paths ({escaped_hits} escaped-key hits), {len(ops)} ops, "
+              f"iters={iters}, warm={warm}")
 
         samples = {"anjson": {m: [] for m in ("ptr", "obj", "arr", "acc")},
                    "yyjson": {m: [] for m in ("ptr", "obj", "arr", "acc")}}
@@ -376,7 +571,7 @@ def main():
                 order.reverse()
             for key, exe in order:
                 cmd = [str(exe), str(cpath), str(paths_file), str(ops_file),
-                       str(ptr_iters), str(iter_iters), str(acc_iters), "3",
+                       str(ptr_iters), str(iter_iters), str(acc_iters), str(warm),
                        str(args.rounds)]
                 if pin:
                     cmd = [pin[0], "-c", pin[1]] + cmd
@@ -394,8 +589,15 @@ def main():
                     if mode in checks[key] and checks[key][mode] != cs:
                         raise SystemExit(f"checksum changed {cid}/{key}/{mode}")
                     checks[key][mode] = cs
-                    samples[key][mode].extend(ns for ns, _ in vals)
-            # compare checksums between backends after each pass
+                    units = iters[mode] * (len(paths) if mode == "ptr" else 1)
+                    for ri, (ns, _) in enumerate(vals):
+                        samples[key][mode].append((p, ri, ns))
+                        csv_rows.append({
+                            "corpus": cid, "category": meta.get("category", "gen"),
+                            "mode": mode, "backend": key, "pass": p,
+                            "round": ri, "elapsed_ns": ns, "units": units,
+                            "ns_per_unit": f"{ns / units:.6f}", "checksum": cs,
+                        })
             for mode in ("ptr", "obj", "arr", "acc"):
                 if mode in checks["anjson"] and mode in checks["yyjson"]:
                     if checks["anjson"][mode] != checks["yyjson"][mode]:
@@ -407,15 +609,21 @@ def main():
                 raise SystemExit(f"final checksum mismatch {cid}/{mode}")
             units = iters[mode] * (len(paths) if mode == "ptr" else 1)
             entry = {"units_per_round": units, "checksum": checks["anjson"][mode]}
+            stats = {}
             for key in ("anjson", "yyjson"):
-                vals = [ns / units for ns in samples[key][mode]]
-                entry[key] = {
-                    "min_ns": min(vals),
+                vals = sorted(ns / units for _, _, ns in samples[key][mode])
+                stats[key] = {
+                    "min_ns": vals[0],
                     "median_ns": statistics.median(vals),
-                    "rounds_ns_raw": samples[key][mode],
+                    "p10_ns": percentile(vals, 10),
+                    "p90_ns": percentile(vals, 90),
+                    "samples": len(vals),
                 }
-            entry["min_ratio"] = entry["anjson"]["min_ns"] / entry["yyjson"]["min_ns"]
-            entry["median_ratio"] = entry["anjson"]["median_ns"] / entry["yyjson"]["median_ns"]
+                entry[key] = stats[key]
+                entry[key]["rounds_ns_raw"] = [ns for _, _, ns in samples[key][mode]]
+            for stat in ("min", "median", "p10", "p90"):
+                entry[f"{stat}_ratio"] = (stats["anjson"][f"{stat}_ns"] /
+                                          stats["yyjson"][f"{stat}_ns"])
             entry["pass_min"] = entry["min_ratio"] <= TARGET
             entry["pass_median"] = entry["median_ratio"] <= TARGET
             results["results"].setdefault(cid, {})[mode] = entry
@@ -423,30 +631,57 @@ def main():
     results["method"]["load_avg_end"] = load_avg()
 
     print("\n== DOM access benchmark (ns per unit; lower is faster) ==")
-    print(f"{'corpus':<8} {'mode':<4} {'anjson min/med':>20} {'yyjson min/med':>20} "
-          f"{'ratio min/med':>16} {'pass':>6}")
-    for cid in [s[0] for s in specs]:
+    print(f"{'corpus':<22} {'mode':<4} {'anjson min/med/p10/p90':>32} "
+          f"{'yyjson min/med/p10/p90':>32} {'ratio min/med':>15} {'pass':>6}")
+    for cid, _, _ in specs:
         for mode in ("ptr", "obj", "arr", "acc"):
             e = results["results"][cid][mode]
+            a, y = e["anjson"], e["yyjson"]
             ok = (e["min_ratio"] <= TARGET and e["median_ratio"] <= TARGET)
-            print(f"{cid:<8} {mode:<4} "
-                  f"{e['anjson']['min_ns']:9.2f}/{e['anjson']['median_ns']:<9.2f} "
-                  f"{e['yyjson']['min_ns']:9.2f}/{e['yyjson']['median_ns']:<9.2f} "
-                  f"{e['min_ratio']:7.3f}/{e['median_ratio']:<7.3f} "
+            print(f"{cid:<22} {mode:<4} "
+                  f"{a['min_ns']:7.2f}/{a['median_ns']:7.2f}/{a['p10_ns']:7.2f}/{a['p90_ns']:7.2f} "
+                  f"{y['min_ns']:7.2f}/{y['median_ns']:7.2f}/{y['p10_ns']:7.2f}/{y['p90_ns']:7.2f} "
+                  f"{e['min_ratio']:6.3f}/{e['median_ratio']:<6.3f} "
                   f"{'PASS' if ok else 'FAIL':>6}")
     worst = max((e["median_ratio"], cid, mode)
                 for cid in results["results"]
                 for mode, e in results["results"][cid].items())
-    print(f"\nworst median ratio: {worst[0]:.3f}x at {worst[1]}/{worst[2]} (target <= {TARGET}x)")
+    worst_min = max((e["min_ratio"], cid, mode)
+                    for cid in results["results"]
+                    for mode, e in results["results"][cid].items())
     all_pass = all(e["median_ratio"] <= TARGET and e["min_ratio"] <= TARGET
                    for cid in results["results"]
                    for e in results["results"][cid].values())
-    print(f"all 20 cells <= {TARGET}x (min and median): {'YES' if all_pass else 'NO'}")
-    results["derived"] = {"worst_median_ratio": worst[0],
-                          "worst_cell": [worst[1], worst[2]],
-                          "all_le_target": all_pass}
-    Path(args.json_out).write_text(json.dumps(results, indent=2), encoding="utf-8")
-    print(f"wrote {args.json_out}")
+    failed = [(cid, mode, round(e["min_ratio"], 3), round(e["median_ratio"], 3))
+              for cid in results["results"]
+              for mode, e in results["results"][cid].items()
+              if not (e["min_ratio"] <= TARGET and e["median_ratio"] <= TARGET)]
+    print(f"\nworst median ratio: {worst[0]:.3f}x at {worst[1]}/{worst[2]} "
+          f"(target <= {TARGET}x)")
+    print(f"worst min ratio: {worst_min[0]:.3f}x at {worst_min[1]}/{worst_min[2]}")
+    print(f"all {4 * len(specs)} cells <= {TARGET}x (min and median): "
+          f"{'YES' if all_pass else 'NO'}")
+    if failed:
+        print(f"failed cells ({len(failed)}): {failed}")
+    results["derived"] = {
+        "worst_median_ratio": worst[0], "worst_median_cell": [worst[1], worst[2]],
+        "worst_min_ratio": worst_min[0], "worst_min_cell": [worst_min[1], worst_min[2]],
+        "all_le_target": all_pass,
+        "failed_cells": failed,
+    }
+
+    json_out = Path(args.json_out)
+    json_out.parent.mkdir(parents=True, exist_ok=True)
+    json_out.write_text(json.dumps(results, indent=2), encoding="utf-8")
+    csv_out = Path(args.csv_out)
+    csv_out.parent.mkdir(parents=True, exist_ok=True)
+    with open(csv_out, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=CSV_FIELDS)
+        w.writeheader()
+        for row in csv_rows:
+            w.writerow(row)
+    print(f"wrote {json_out}")
+    print(f"wrote {csv_out} ({len(csv_rows)} raw round rows)")
     return 0 if all_pass else 1
 
 
