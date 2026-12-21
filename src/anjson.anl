@@ -3401,7 +3401,8 @@
                         (cast wrap u32 (add tbv (const u64 1)))))
                 (do)))
             (do))
-          (if (and (eq close_ch (const u32 125)) (gt cnt (const u32 256)))
+          (if (and (eq close_ch (const u32 125))
+                   (or (lt slen (const u64 65536)) (gt cnt (const u32 256))))
             (do
               (let hw0 (call raw_load_u32 caddr))
               (call raw_store_u32 caddr (bor hw0 (const u32 8)))
