@@ -79,7 +79,13 @@ typedef enum anjson_read_flag {
     ANJSON_READ_NUMBER_AS_RAW = 1u << 5,
     ANJSON_READ_ALLOW_INVALID_UNICODE = 1u << 6,
     ANJSON_READ_BIGNUM_AS_RAW = 1u << 7,
-    ANJSON_READ_ALLOW_BOM = 1u << 8
+    ANJSON_READ_ALLOW_BOM = 1u << 8,
+    ANJSON_READ_ALLOW_EXT_NUMBER = 1u << 9,
+    ANJSON_READ_ALLOW_EXT_ESCAPE = 1u << 10,
+    ANJSON_READ_ALLOW_EXT_WHITESPACE = 1u << 11,
+    ANJSON_READ_ALLOW_SINGLE_QUOTED_STR = 1u << 12,
+    ANJSON_READ_ALLOW_UNQUOTED_KEY = 1u << 13,
+    ANJSON_READ_ALLOW_UNESCAPED_CTRL = 1u << 14
 } anjson_read_flag;
 
 /* Extended parse status used by the read-mode entry points. */

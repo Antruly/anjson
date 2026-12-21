@@ -56,6 +56,15 @@ READ_NUMBER_RAW = 1 << 5
 READ_INVALID_UNICODE = 1 << 6
 READ_BIGNUM_RAW = 1 << 7
 READ_BOM = 1 << 8
+READ_EXT_NUMBER = 1 << 9
+READ_EXT_ESCAPE = 1 << 10
+READ_EXT_WHITESPACE = 1 << 11
+READ_SINGLE_QUOTED = 1 << 12
+READ_UNQUOTED_KEY = 1 << 13
+READ_UNESCAPED_CTRL = 1 << 14
+READ_JSON5 = (READ_TRAILING | READ_COMMENTS | READ_INF_NAN | READ_EXT_NUMBER |
+              READ_EXT_ESCAPE | READ_EXT_WHITESPACE | READ_SINGLE_QUOTED |
+              READ_UNQUOTED_KEY | READ_UNESCAPED_CTRL)
 
 
 class ParseError(ctypes.Structure):
@@ -447,11 +456,128 @@ def test_flags(lib):
     d, e, _ = parse_ex(lib, b'"\\q"', READ_INVALID_UNICODE)
     check(d == 0 and e.code == ERR_PARSE, "invalid escape still rejected")
 
+    # EXT_NUMBER
+    for src, want_type in [(b"+1", T_INT), (b".5", T_REAL), (b"5.", T_REAL),
+                           (b"5.e2", T_REAL), (b"+.5", T_REAL),
+                           (b"0x1f", T_INT), (b"-0x10", T_INT), (b"0XFF", T_INT)]:
+        d, e, _ = parse_ex(lib, src, 0)
+        check(d == 0, f"ext number rejected by default {src!r}")
+        d, e, _ = parse_ex(lib, src, READ_EXT_NUMBER)
+        check(d > 0 and e.code == OK and lib.anjson_type(d) == want_type,
+              f"ext number accepted {src!r}")
+        if d:
+            lib.anjson_free(d)
+    d, e, _ = parse_ex(lib, b"[+1,-0x10,0x1f,.5,5.]", READ_EXT_NUMBER)
+    check(d > 0 and lib.anjson_path_i64(d, *path_ptr(b"0"), 0) == 1 and
+          lib.anjson_path_i64(d, *path_ptr(b"1"), 0) == -16 and
+          lib.anjson_path_u64(d, *path_ptr(b"2"), 0) == 31 and
+          abs(lib.anjson_path_f64(d, *path_ptr(b"3"), 0.0) - 0.5) < 1e-12 and
+          abs(lib.anjson_path_f64(d, *path_ptr(b"4"), 0.0) - 5.0) < 1e-12,
+          "ext number values")
+    if d:
+        lib.anjson_free(d)
+    for src in (b"0x", b"01", b"1..2", b".", b"+"):
+        d, e, _ = parse_ex(lib, src, READ_EXT_NUMBER)
+        check(d == 0 and e.code == ERR_PARSE, f"invalid ext number rejected {src!r}")
+    d, e, _ = parse_ex(lib, b"0x12345678901234567890", READ_EXT_NUMBER)
+    check(d == 0, "hex overflow rejected without bignum raw")
+    d, e, _ = parse_ex(lib, b"0x12345678901234567890",
+                       READ_EXT_NUMBER | READ_BIGNUM_RAW)
+    check(d > 0 and lib.anjson_type(d) == T_RAW, "hex overflow bignum raw")
+    if d:
+        lib.anjson_free(d)
+
+    # EXT_ESCAPE
+    d, e, _ = parse_ex(lib, b'"\\x41\\a\\v\\?\\e\\0"', READ_EXT_ESCAPE)
+    check(d > 0 and p_str(lib, d, b"")[2] == b"A\x07\x0b?\x1b\x00",
+          "ext escape values")
+    if d:
+        lib.anjson_free(d)
+    d, e, _ = parse_ex(lib, b'"\\xff"', READ_EXT_ESCAPE)
+    check(d > 0 and p_str(lib, d, b"")[2] == b"\xc3\xbf", "hex escape 2-byte utf8")
+    if d:
+        lib.anjson_free(d)
+    d, e, _ = parse_ex(lib, b'"a\\\nb"', READ_EXT_ESCAPE)
+    check(d > 0 and p_str(lib, d, b"")[2] == b"ab", "line continuation escape")
+    if d:
+        lib.anjson_free(d)
+    d, e, _ = parse_ex(lib, b'"\\q"', READ_EXT_ESCAPE)
+    check(d > 0 and p_str(lib, d, b"")[2] == b"q", "unknown ext escape drops backslash")
+    if d:
+        lib.anjson_free(d)
+    for src in (b'"\\1"', b'"\\01"', b'"\\x4"'):
+        d, e, _ = parse_ex(lib, src, READ_EXT_ESCAPE)
+        check(d == 0 and e.code == ERR_PARSE, f"invalid ext escape rejected {src!r}")
+
+    # EXT_WHITESPACE
+    for src in (b"\x0b[1]", b"\x0c[1]", b"\xc2\xa0[1]",
+                b"\xe2\x80\xa8[1]", b"\xef\xbb\xbf[1]",
+                b"//c\n/*x*/[1]"):
+        d, e, _ = parse_ex(lib, src, 0)
+        check(d == 0, f"ext whitespace rejected by default {src!r}")
+        fl = READ_EXT_WHITESPACE | (READ_COMMENTS if b"/" in src else 0)
+        d, e, _ = parse_ex(lib, src, fl)
+        check(d > 0 and e.code == OK and lib.anjson_path_len(d, *path_ptr(b"")) == 1,
+              f"ext whitespace accepted {src!r}")
+        if d:
+            lib.anjson_free(d)
+
+    # SINGLE_QUOTED_STR
+    d, e, _ = parse_ex(lib, b"'abc'", READ_SINGLE_QUOTED)
+    check(d > 0 and p_str(lib, d, b"")[2] == b"abc", "single quoted root")
+    if d:
+        lib.anjson_free(d)
+    d, e, _ = parse_ex(lib, b"'a\\'b\"c'", READ_SINGLE_QUOTED)
+    check(d > 0 and p_str(lib, d, b"")[2] == b"a'b\"c", "single quoted escapes")
+    if d:
+        lib.anjson_free(d)
+    d, e, _ = parse_ex(lib, b"'abc'", 0)
+    check(d == 0 and e.code == ERR_PARSE, "single quote rejected by default")
+
+    # UNQUOTED_KEY
+    d, e, _ = parse_ex(lib, b"{a:1,$b2:2,_c:3}", READ_UNQUOTED_KEY)
+    check(d > 0 and lib.anjson_path_u64(d, *path_ptr(b"a"), 0) == 1 and
+          lib.anjson_path_u64(d, *path_ptr(b"$b2"), 0) == 2 and
+          lib.anjson_path_u64(d, *path_ptr(b"_c"), 0) == 3,
+          "unquoted key values")
+    if d:
+        lib.anjson_free(d)
+    d, e, _ = parse_ex(lib, b"{\\u0061:1}", READ_UNQUOTED_KEY)
+    check(d > 0 and lib.anjson_path_u64(d, *path_ptr(b"a"), 0) == 1,
+          "unquoted escaped key")
+    if d:
+        lib.anjson_free(d)
+    for src in (b"{a:1}", b"{1a:1}", b"{a-b:1}", b"{a b:1}"):
+        d, e, _ = parse_ex(lib, src, 0)
+        check(d == 0, f"unquoted key rejected by default {src!r}")
+
+    # UNESCAPED_CTRL
+    for src in (b'"\x01"', b'"\x1f"'):
+        d, e, _ = parse_ex(lib, src, 0)
+        check(d == 0, "control rejected by default")
+        d, e, _ = parse_ex(lib, src, READ_UNESCAPED_CTRL)
+        check(d > 0, "UNESCAPED_CTRL accepts non-EOL control")
+        if d:
+            lib.anjson_free(d)
+    for src in (b'"a\nb"', b'"a\rb"'):
+        d, e, _ = parse_ex(lib, src, READ_UNESCAPED_CTRL)
+        check(d == 0 and e.code == ERR_PARSE, "UNESCAPED_CTRL rejects EOL")
+
+    # combined JSON5-style flags
+    j5 = b"{// c\n a: 'x\\x41', b: +0x10, c: [1,2,], d: '\x01',}"
+    d, e, _ = parse_ex(lib, j5, READ_JSON5)
+    check(d > 0 and e.code == OK, "JSON5 composite parse")
+    if d:
+        check(p_str(lib, d, b"a")[2] == b"xA", "JSON5 composite string")
+        check(lib.anjson_path_u64(d, *path_ptr(b"b"), 0) == 16,
+              "JSON5 composite number")
+        lib.anjson_free(d)
+
     # invalid flag bits and error pointer NULL
-    d, e, _ = parse_ex(lib, b"{}", 1 << 9)
+    d, e, _ = parse_ex(lib, b"{}", 1 << 15)
     check(d == 0 and e.code == ERR_INVALID and e.offset == 0,
           "unsupported flag bit invalid argument")
-    d, e, _ = parse_ex(lib, b"{}", (1 << 15) | 1)
+    d, e, _ = parse_ex(lib, b"{}", (1 << 16) | 1)
     check(d == 0 and e.code == ERR_INVALID, "high unsupported flag bit invalid")
     buf = mkbuf(b'{"a":1}')
     d = lib.anjson_parse_ex(buf, len(b'{"a":1}'), 0, 0, None)
@@ -697,10 +823,27 @@ def test_flags_vs_yyjson(lib, tmp):
         b"1e", b"01", b"-", b"--1", b"null x", b"truefalse", b'"a"x',
         b"[1]extra", b'{"a":1,"a":2}', b'"\\uD800\\uDC00"', b'"\\uDC00"',
         b'"\\u0000a"', b'"\\/"',
+        b"+1", b"+1.5", b"-.5", b".5", b"5.", b"5.e2", b"+.5", b"0x10",
+        b"-0x10", b"+0x10", b"0XFF", b"0x", b"0x12345678901234567890",
+        b"01", b"1..2", b".", b"+", b'"\\x41"', b'"\\xff"', b'"\\a\\v\\?\\e"',
+        b'"\\q"', b'"\\1"', b'"\\0"', b'"\\01"', b'"a\\\nb"',
+        b"'abc'", b"'a\\'b\"c'", b"{a:1}", b"{a:1,}", b"{a b:1}", b"{1a:1}",
+        b"{\\u0061:1}", b"\x0b[1]", b"\x0c[1]", b"\xc2\xa0[1]",
+        b"\xe2\x80\xa8[1]", b"\xef\xbb\xbf[1]",
+        b"//c\n[1]", b"/*c*/[1]",
+        b"{// c\n a: 'x\\x41', b: +0x10, c: [1,2,], d: '\x01',}",
     ]
     flag_list = [0, 2, 4, 8, 16, 32, 64, 128, 256, 4 | 8, 16 | 32, 16 | 128,
                  32 | 128, 8 | 16, 2 | 4 | 8 | 16 | 32 | 64 | 128 | 256, 1,
-                 1 | 8 | 16]
+                 1 | 8 | 16,
+                 1 << 9, 1 << 10, 1 << 11, 1 << 12, 1 << 13, 1 << 14,
+                 (1 << 9) | (1 << 10) | (1 << 11) | (1 << 12) | (1 << 13) | (1 << 14),
+                 ((1 << 2) | (1 << 3) | (1 << 4) | (1 << 9) | (1 << 10) |
+                  (1 << 11) | (1 << 12) | (1 << 13) | (1 << 14)),
+                 1 | (1 << 9) | (1 << 10) | (1 << 11) | (1 << 12) |
+                 (1 << 13) | (1 << 14),
+                 1 | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 9) | (1 << 10) |
+                 (1 << 11) | (1 << 12) | (1 << 13) | (1 << 14)]
     value_diffs = []
     accept_diffs = []
     offset_cmp = {"anjson_1based_matches_yyjson_pos_plus_1": 0,

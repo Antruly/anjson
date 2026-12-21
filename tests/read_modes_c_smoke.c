@@ -282,9 +282,32 @@ static int test_flags(void) {
     memcpy(buf, "[1,2]", 5);
     err.code = 0xDEAD;
     err.offset = 0xDEAD;
-    doc = anjson_parse_ex(buf, 5, 1u << 9, 0, &err);
+    doc = anjson_parse_ex(buf, 5, 1u << 15, 0, &err);
     CHECK(doc == 0 && err.code == ANJSON_ERR_INVALID_ARGUMENT &&
               err.offset == 0, "unsupported flag bit");
+
+    {
+        const char *j5 = "{a: 'x\\x41', b: +0x10, c: [1,2,],}";
+        size_t j5len = strlen(j5);
+        memcpy(buf, j5, j5len);
+        doc = anjson_parse_ex(buf, j5len,
+                              ANJSON_READ_ALLOW_EXT_NUMBER |
+                              ANJSON_READ_ALLOW_EXT_ESCAPE |
+                              ANJSON_READ_ALLOW_SINGLE_QUOTED_STR |
+                              ANJSON_READ_ALLOW_UNQUOTED_KEY |
+                              ANJSON_READ_ALLOW_TRAILING_COMMAS, 0, &err);
+        CHECK(doc > 0, "extended flags parse");
+        if (doc > 0) {
+            uint8_t str[16];
+            size_t sl = 0;
+            CHECK(anjson_path_u64(doc, (const uint8_t *)"b", 1, 0) == 16,
+                  "extended hex number");
+            CHECK(path_string(doc, "a", str, sizeof str, &sl) == ANJSON_OK &&
+                      sl == 2 && memcmp(str, "xA", 2) == 0,
+                  "extended escape value");
+            anjson_free(doc);
+        }
+    }
 
     memcpy(buf, "[123]", 5);
     doc = anjson_parse_ex(buf, 5, ANJSON_READ_NUMBER_AS_RAW, 0, &err);
