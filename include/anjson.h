@@ -63,8 +63,36 @@ typedef enum anjson_type_code {
     ANJSON_TYPE_REAL = 4,
     ANJSON_TYPE_STRING = 5,
     ANJSON_TYPE_ARRAY = 6,
-    ANJSON_TYPE_OBJECT = 7
+    ANJSON_TYPE_OBJECT = 7,
+    ANJSON_TYPE_RAW = 8 /* raw number (NUMBER_AS_RAW / BIGNUM_AS_RAW) */
 } anjson_type_code;
+
+/* Read flags for anjson_parse_ex / anjson_parse_insitu / anjson_pool_parse.
+ * Bit positions match yyjson 0.13.0 for the supported subset. */
+typedef enum anjson_read_flag {
+    ANJSON_READ_NOFLAG = 0,
+    ANJSON_READ_INSITU = 1u << 0,
+    ANJSON_READ_STOP_WHEN_DONE = 1u << 1,
+    ANJSON_READ_ALLOW_TRAILING_COMMAS = 1u << 2,
+    ANJSON_READ_ALLOW_COMMENTS = 1u << 3,
+    ANJSON_READ_ALLOW_INF_AND_NAN = 1u << 4,
+    ANJSON_READ_NUMBER_AS_RAW = 1u << 5,
+    ANJSON_READ_ALLOW_INVALID_UNICODE = 1u << 6,
+    ANJSON_READ_BIGNUM_AS_RAW = 1u << 7,
+    ANJSON_READ_ALLOW_BOM = 1u << 8
+} anjson_read_flag;
+
+/* Extended parse status used by the read-mode entry points. */
+typedef struct anjson_parse_error {
+    int64_t code;   /* ANJSON_OK, ANJSON_ERR_PARSE, ANJSON_ERR_NO_MEMORY,
+                       or ANJSON_ERR_INVALID_ARGUMENT */
+    size_t offset;  /* 1-based byte offset for parse errors, else 0 */
+} anjson_parse_error;
+
+/* External arena for pool reading.  The caller owns the memory passed to
+ * anjson_pool_init(); the pool is reused by anjson_pool_parse() and reset in
+ * O(1) by anjson_pool_reset() / anjson_free() of a pool document. */
+typedef int64_t anjson_pool;
 
 /*
  * Parse len bytes of JSON text.
@@ -77,6 +105,51 @@ typedef enum anjson_type_code {
  * The input buffer is copied; the caller may reuse or free it immediately.
  */
 int64_t anjson_parse(const uint8_t *data, size_t len, size_t *error_offset);
+
+/*
+ * Extended read API (YYJSON-compatible INSITU / pool / flags).
+ *
+ * anjson_parse_ex(data, len, flags, pool, error):
+ *   Parses len bytes with the read flags.  pool == 0 uses the default
+ *   allocator; pool > 0 uses an arena created with anjson_pool_init().
+ *   With ANJSON_READ_INSITU the input buffer is mutated in place (unescaped
+ *   strings are compacted and NUL-terminated inside the buffer, matching
+ *   yyjson INSITU) and strings/real-number tokens borrow that buffer; the
+ *   caller must keep it alive until anjson_free(doc).  Without INSITU the
+ *   input is copied into private storage owned by the document.  On success
+ *   returns a positive handle (0 on failure); error->code / error->offset
+ *   receive the status (error may be NULL).  Returns 0 with code
+ *   ANJSON_ERR_INVALID_ARGUMENT for unsupported flag bits or null data with
+ *   len > 0, ANJSON_ERR_NO_MEMORY for allocation/pool exhaustion, and
+ *   ANJSON_ERR_PARSE with a 1-based offset for invalid JSON.
+ *
+ * anjson_parse_insitu(data, len, flags, error):
+ *   Convenience wrapper for anjson_parse_ex(data, len, flags |
+ *   ANJSON_READ_INSITU, 0, error).  data must be writable.
+ *
+ * anjson_pool_init(buffer, size):
+ *   Initializes an arena in caller-provided memory and returns a positive
+ *   pool handle, or 0 on invalid arguments.  anjson_pool_free() forgets the
+ *   handle without freeing buffer.
+ *
+ * anjson_pool_parse(pool, data, len, flags, error):
+ *   Parses into the pool.  A pool holds one live document at a time: each
+ *   parse resets the arena (invalidating any earlier document) and frees
+ *   are O(1).  Without ANJSON_READ_INSITU the input is copied into the
+ *   pool; with INSITU the input borrows the caller buffer (which must stay
+ *   alive until anjson_free).  The pool buffer must be large enough for the
+ *   document; ANJSON_ERR_NO_MEMORY is returned otherwise.
+ */
+int64_t anjson_parse_ex(const uint8_t *data, size_t len, uint32_t flags,
+                        anjson_pool pool, anjson_parse_error *error);
+int64_t anjson_parse_insitu(uint8_t *data, size_t len, uint32_t flags,
+                            anjson_parse_error *error);
+anjson_pool anjson_pool_init(void *buffer, size_t size);
+void anjson_pool_free(anjson_pool pool);
+int64_t anjson_pool_reset(anjson_pool pool);
+size_t anjson_pool_used(anjson_pool pool);
+int64_t anjson_pool_parse(anjson_pool pool, const uint8_t *data, size_t len,
+                          uint32_t flags, anjson_parse_error *error);
 
 /*
  * Release a document handle and its private input copy.
@@ -146,6 +219,15 @@ bool anjson_path_bool(int64_t doc, const uint8_t *path, size_t path_len,
  */
 int64_t anjson_path_string(int64_t doc, const uint8_t *path, size_t path_len,
                            uint8_t *out, size_t cap, size_t *out_len);
+
+/*
+ * Copy the raw number token at path (ANJSON_TYPE_RAW, created with
+ * ANJSON_READ_NUMBER_AS_RAW or ANJSON_READ_BIGNUM_AS_RAW) into out.  The
+ * return codes and buffer semantics are identical to anjson_path_string();
+ * a missing path or a non-raw value returns ANJSON_ERR_MISSING (-3).
+ */
+int64_t anjson_path_raw(int64_t doc, const uint8_t *path, size_t path_len,
+                        uint8_t *out, size_t cap, size_t *out_len);
 
 /*
  * Validate len bytes of JSON text.
