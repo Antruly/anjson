@@ -536,17 +536,25 @@ same-source benchmark comparison.
   parsed input in native builds, so the input copy must stay alive until
   `free`.
 - **Fast value nodes (FN) and lookup table.** The first DOM access
-  materializes a per-document block mirroring the DOM nodes as 16-byte
-  records (32 bytes for object-member containers that also need a key offset
-  and first-child tag). Each record holds a packed type/delta/key-length head
-  word and a payload word; object keys are copied once into an aligned key
-  arena inside the block. Strings use a packed `ptr48 | (len << 48)` payload
-  with a `0xffff` sentinel for lengths >= 65535 (length stored at `ptr - 8`);
-  non-member container records keep the first-child tag in bits 36..39.
-  A per-document 8 KiB lookup table (128 slots x 2 entries x 32 B) caches
-  object `(container, key length, 128-bit key fingerprint)` and array
-  `(container, index)` results; the header inline path and exported helpers
-  read and populate the same table with matching semantics.
+  materializes a per-document block mirroring the DOM nodes as 16-byte leaf
+  records and 32-byte container records. Each record starts with a packed
+  head word (kind, flag, next/key byte delta and 28-bit key length) and a
+  payload word; object keys are copied once into an aligned key arena inside
+  the block. Strings use a packed `ptr48 | (len << 48)` payload with a
+  `0xffff` sentinel for lengths >= 65535 (length stored at `ptr - 8`).
+  Containers add a third word with the key byte delta and first-child tag and
+  a fourth word with the precomputed first-child value handle (0 when empty);
+  container handles end in 14 (array) or 15 (object), and the exported and
+  inline fast paths use those low bits to address the record payload without
+  re-masking every call. A per-document 8 KiB lookup table (128 slots x 2
+  entries x 32 B) caches object and array results: short object keys (<= 8
+  bytes) compare the object handle, 64-bit key fingerprint and length; keys
+  of 9..16 bytes compare the record tag, length and a 128-bit fingerprint;
+  longer keys store the length and a 64-bit first/last fingerprint and verify
+  the stored key bytes on a match. Array entries store the record address and
+  index; `arr_get(0)` reads the first-child handle directly. The header inline
+  path and exported helpers read and populate the same table with matching
+  semantics.
 - **Temporary path buffers.** Each query copies the C path into a temporary
   `bytes` handle (via `bytes.new_from_raw`), takes a short-lived
   `bytes.as_string` view, calls the corresponding `anjson` function, and frees

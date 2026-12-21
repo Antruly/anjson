@@ -506,10 +506,27 @@ int main(void) {
                   anjson_arr_get(darr, 999999) == NULL &&
                   anjson_arr_get(NULL, 0) == NULL,
               "arr bounds/NULL");
+        {
+            const char *bj = "[1,\"x\"]";
+            int64_t bd = anjson_parse((const uint8_t *)bj, strlen(bj), NULL);
+            anjson_val br = anjson_doc_root(bd);
+            CHECK(anjson_arr_get(br, 1) != NULL &&
+                      anjson_val_type(anjson_arr_get(br, 1)) ==
+                          ANJSON_TYPE_STRING &&
+                      anjson_arr_get(br, 2) == NULL &&
+                      anjson_arr_get(br, 3) == NULL &&
+                      anjson_arr_get(br, 4) == NULL,
+                  "arr short bounds idx1..3");
+            anjson_free(bd);
+        }
         CHECK(anjson_arr_get(dobj, 0) == NULL, "arr_get on object");
-        CHECK(anjson_arr_get_first(anjson_obj_get(dr, "empty_arr")) == NULL &&
-                  anjson_arr_get_last(anjson_obj_get(dr, "empty_arr")) == NULL,
-              "empty arr first/last");
+        anjson_val dempty = anjson_obj_get(dr, "empty_arr");
+        CHECK(anjson_arr_get_first(dempty) == NULL &&
+                  anjson_arr_get_last(dempty) == NULL &&
+                  anjson_arr_get(dempty, 1) == NULL &&
+                  anjson_arr_get(dempty, 2) == NULL &&
+                  anjson_arr_get(dempty, 3) == NULL,
+              "empty arr first/last/bounds");
         const char *sj = "[{\"a\":1},[2,3],4,{\"b\":[5,6]},7]";
         int64_t sd = anjson_parse((const uint8_t *)sj, strlen(sj), NULL);
         anjson_val sr = anjson_doc_root(sd);
