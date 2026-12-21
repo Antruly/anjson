@@ -1065,6 +1065,7 @@
     (let base (call raw_ld_u64 (add meta (const u64 8))))
     (let avail (call raw_ld_u64 (add meta (const u64 16))))
     (let insitu (ne (band flags (const u32 1)) (const u32 0)))
+    (call raw_st_u64 (add meta (const u64 24)) (const u64 0))
     (if (le avail (const u64 368))
       (do (call set_parse_err errp (const i64 -2) (const u64 16))
           (return (const i64 0)))
@@ -1118,7 +1119,9 @@
         (return (const i64 0)))
       (do))
     (let ncount (call raw_ld_u32 (add hdr (const u64 20))))
-    (let used (add (add (const u64 368) (mul (cast wrap u64 ncount) (const u64 16))) len))
+    (let used (if insitu
+                (add (const u64 368) (mul (cast wrap u64 ncount) (const u64 16)))
+                (add (add (const u64 368) (mul (cast wrap u64 ncount) (const u64 16))) len)))
     (let id (call finish_pool_doc base meta inaddr len ncount used))
     (return id))
 

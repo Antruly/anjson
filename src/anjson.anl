@@ -5211,14 +5211,14 @@
       (do))
     (let cu (call fast_read_hex4 s (add src (const u64 2)) slen))
     (if (lt cu (const i64 0))
-      (do (return (call err_u (add src (const u64 2)))))
+      (do (return (call err_u (add src (const u64 1)))))
       (do))
     (let cp (const u32 0))
     (let newsrc (add src (const u64 6)))
     (if (and (ge cu (const i64 55296)) (le cu (const i64 56319)))
       (do
         (if (gt (add src (const u64 12)) slen)
-          (do (return (call err_u slen)))
+          (do (return (call err_u src)))
           (do))
         (if (or (ne (str.byte_at_unchecked s (add src (const u64 6))) (const u32 92))
                 (ne (str.byte_at_unchecked s (add src (const u64 7))) (const u32 117)))
@@ -5234,7 +5234,7 @@
         (set newsrc (add src (const u64 12))))
       (do
         (if (and (ge cu (const i64 56320)) (le cu (const i64 57343)))
-          (do (return (call err_u (add src (const u64 1)))))
+          (do (return (call err_u src)))
           (do))
         (set cp (cast wrap u32 cu))))
     (let ndst (add dst (const u64 1)))
@@ -5277,6 +5277,7 @@
     (ret i64) (effects alloc) (safety unsafe)
     (let start (add pos (const u64 1)))
     (if (ge start slen) (do (return (call err_u slen))) (do))
+    (let finv (ne (band flags (const u32 64)) (const u32 0)))
     (let vq (simd.splat_u8_32 (const u32 34)))
     (let vb (simd.splat_u8_32 (const u32 92)))
     (let v20 (simd.splat_u8_32 (const u32 32)))
@@ -5286,13 +5287,17 @@
     (let qp (const u64 0))
     (let c (const u32 0))
     (let done (const bool false))
+    (let bad (const u32 0))
     (while (not done) (do
       (if (le (add i (const u64 32)) slen)
         (do
           (let v (simd.load_str32_unchecked s i))
-          (let bad (simd.movemask
-                     (simd.or (simd.eq v vq)
-                              (simd.or (simd.eq v vb) (simd.lt v v20)))))
+          (if finv
+            (set bad (simd.movemask
+                       (simd.or (simd.eq v vq) (simd.eq v vb))))
+            (set bad (simd.movemask
+                       (simd.or (simd.eq v vq)
+                                (simd.or (simd.eq v vb) (simd.lt v v20))))))
           (if (ne (simd.movemask (simd.gt v v127)) (const u32 0))
             (do (set had_high (const bool true))) (do))
           (if (eq bad (const u32 0))
@@ -5306,7 +5311,9 @@
             (do (set qp slen) (set c (const u32 0)) (set done (const bool true)))
             (do
               (set c (str.byte_at_unchecked s i))
-              (if (or (eq c (const u32 34)) (or (eq c (const u32 92)) (lt c (const u32 32))))
+              (if (or (eq c (const u32 34))
+                      (or (eq c (const u32 92))
+                          (and (not finv) (lt c (const u32 32)))))
                 (do (set qp i) (set done (const bool true)))
                 (do
                   (if (gt c (const u32 127)) (do (set had_high (const bool true))) (do))
@@ -5344,13 +5351,17 @@
       (let sp (const u64 0))
       (let sc (const u32 0))
       (let seg_done (const bool false))
+      (let sbad (const u32 0))
       (while (not seg_done) (do
         (if (le (add si (const u64 32)) slen)
           (do
             (let sv (simd.load_str32_unchecked s si))
-            (let sbad (simd.movemask
-                        (simd.or (simd.eq sv vq)
-                                 (simd.or (simd.eq sv vb) (simd.lt sv v20)))))
+            (if finv
+              (set sbad (simd.movemask
+                         (simd.or (simd.eq sv vq) (simd.eq sv vb))))
+              (set sbad (simd.movemask
+                         (simd.or (simd.eq sv vq)
+                                  (simd.or (simd.eq sv vb) (simd.lt sv v20))))))
             (if (ne (simd.movemask (simd.gt sv v127)) (const u32 0))
               (do (set seg_high (const bool true))) (do))
             (if (eq sbad (const u32 0))
@@ -5364,7 +5375,9 @@
               (do (set sp slen) (set sc (const u32 0)) (set seg_done (const bool true)))
               (do
                 (set sc (str.byte_at_unchecked s si))
-                (if (or (eq sc (const u32 34)) (or (eq sc (const u32 92)) (lt sc (const u32 32))))
+                (if (or (eq sc (const u32 34))
+                        (or (eq sc (const u32 92))
+                            (and (not finv) (lt sc (const u32 32)))))
                   (do (set sp si) (set seg_done (const bool true)))
                   (do
                     (if (gt sc (const u32 127)) (do (set seg_high (const bool true))) (do))
