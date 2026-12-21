@@ -111,6 +111,13 @@
     (call bb_wr oh (const u64 8) pos)
     (return (const unit)))
 
+  (fn bb_setpos
+    (private)
+    (inline)
+    (params (h i64) (pos u64)) (ret unit) (effects alloc)
+    (call bb_wr h (const u64 40) pos)
+    (return (const unit)))
+
   (fn bb_grow
     (private)
     (params (h i64) (pos u64) (need u64)) (ret i64) (effects alloc)
@@ -193,6 +200,38 @@
     (call bb_rs base (const u64 112) addr)
     (let vh (cast wrap i64 (add base (const u64 112))))
     (return (bytes.slice_to_string_unchecked vh (const u64 0) len)))
+
+  (fn bb_mk_str16
+    (private)
+    (inline)
+    (params (h i64) (addr u64)) (ret string) (effects alloc)
+    (let base (cast wrap u64 h))
+    (call bb_rs base (const u64 112) addr)
+    (let vh (cast wrap i64 (add base (const u64 112))))
+    (return (bytes.slice_to_string_unchecked vh (const u64 0) (const u64 16))))
+
+  (fn bb_mask_low8
+    (private)
+    (inline)
+    (params (w u64) (r u64)) (ret u64) (effects alloc)
+    (let m (shr (const u64 18446744073709551615)
+                (sub (const u64 64) (mul r (const u64 8)))))
+    (return (band w m)))
+
+  (fn bb_special_v16
+    (private)
+    (inline)
+    (params (s string) (len u64)) (ret u32) (effects alloc)
+    (let v (simd.load_str16_unchecked s (const u64 0)))
+    (let vq (simd.splat_u8 (const u32 34)))
+    (let vb (simd.splat_u8 (const u32 92)))
+    (let vc (simd.splat_u8 (const u32 32)))
+    (let hit (simd.or (simd.eq v vq)
+                      (simd.or (simd.eq v vb) (simd.lt v vc))))
+    (let m (simd.movemask hit))
+    (let keep (shr (const u32 65535)
+                   (sub (const u32 16) (cast wrap u32 len))))
+    (return (band m keep)))
 
   (fn bb_special
     (private)
@@ -602,11 +641,13 @@
     (private)
     (inline)
     (params (hk u64) (addr u64) (len u64)) (ret i64) (effects alloc)
-    (if (eq len (const u64 0))
-      (do (return (const i64 0))) (do))
-    (if (gt len (const u64 281474976710656))
-      (do (return (const i64 -1))) (do))
     (if (eq addr (const u64 0))
+      (do
+        (if (ne len (const u64 0))
+          (do (return (const i64 -1))) (do))
+        (return (const i64 0)))
+      (do))
+    (if (gt len (const u64 281474976710656))
       (do (return (const i64 -1))) (do))
     (return (const i64 0)))
 
@@ -760,7 +801,7 @@
       (do))
     (if (eq p (const u64 0))
       (do (return (call bb_fail h (const i64 -6)))) (do))
-    (call bb_sync h p)
+    (call bb_setpos h p)
     (return (call bb_push h kind)))
 
   (fn bb_end_container
@@ -777,7 +818,7 @@
     (if (ne g (const i64 0)) (do (return g)) (do))
     (let oh (cast wrap i64 (call bb_rd h (const u64 8))))
     (call bb_sw oh pos close)
-    (call bb_sync h (add pos (const u64 1)))
+    (call bb_setpos h (add pos (const u64 1)))
     (let nsp (sub sp (const u64 16)))
     (let sptr (call bb_rd h (const u64 56)))
     (let fp (add sptr nsp))
@@ -852,21 +893,20 @@
   (fn bb_fast_key_open
     (private)
     (inline)
-    (params (h i64) (kstr string) (kaddr u64) (klen u64) (oh i64)
-            (pos u64) (comma bool)) (ret i64) (effects alloc)
+    (params (h i64) (kaddr u64) (klen u64) (oh i64) (pos u64)
+            (comma bool)) (ret i64) (effects alloc)
     (if (gt klen (const u64 8))
       (do (return (const i64 -100))) (do))
     (let w (const u64 0))
     (if (gt klen (const u64 0))
       (do
-        (set w (call bb_load_word_fast kstr kaddr klen))
-        (if (lt klen (const u64 8))
-          (do
-            (if (ne (call bb_special_n w klen) (const u64 0))
-              (do (return (const i64 -100))) (do)))
-          (do
-            (if (ne (call bb_special w) (const u64 0))
-              (do (return (const i64 -100))) (do)))))
+        (if (gt (band kaddr (const u64 4095)) (const u64 4080))
+          (do (return (const i64 -100))) (do))
+        (let s16 (call bb_mk_str16 h kaddr))
+        (if (ne (call bb_special_v16 s16 klen) (const u32 0))
+          (do (return (const i64 -100))) (do))
+        (set w (call bb_mask_low8
+                  (str.load_u64_le_unchecked s16 (const u64 0)) klen)))
       (do))
     (if comma
       (do
@@ -933,7 +973,7 @@
   (fn bb_fast_quoted_pref
     (private)
     (inline)
-    (params (str string) (saddr u64) (slen u64) (oh i64) (pos u64)
+    (params (h i64) (saddr u64) (slen u64) (oh i64) (pos u64)
             (pref u64) (plen u64)) (ret i64) (effects alloc)
     (if (gt slen (const u64 16))
       (do (return (const i64 -100))) (do))
@@ -942,26 +982,20 @@
         (return (cast wrap i64
                   (call bb_write_quoted_words oh pos pref plen (const u64 0)
                     (const u64 0) (const u64 0))))) (do))
-    (let w0 (call bb_load_word_fast str saddr slen))
+    (if (gt (band saddr (const u64 4095)) (const u64 4080))
+      (do (return (const i64 -100))) (do))
+    (let s16 (call bb_mk_str16 h saddr))
+    (if (ne (call bb_special_v16 s16 slen) (const u32 0))
+      (do (return (const i64 -100))) (do))
+    (let w0 (str.load_u64_le_unchecked s16 (const u64 0)))
     (if (lt slen (const u64 8))
-      (do
-        (if (ne (call bb_special_n w0 slen) (const u64 0))
-          (do (return (const i64 -100))) (do)))
-      (do
-        (if (ne (call bb_special w0) (const u64 0))
-          (do (return (const i64 -100))) (do))))
+      (do (set w0 (call bb_mask_low8 w0 slen))) (do))
     (let w1 (const u64 0))
     (if (gt slen (const u64 8))
       (do
-        (let r1 (sub slen (const u64 8)))
-        (set w1 (call bb_load_word_at_fast str saddr (const u64 8) r1))
-        (if (lt r1 (const u64 8))
-          (do
-            (if (ne (call bb_special_n w1 r1) (const u64 0))
-              (do (return (const i64 -100))) (do)))
-          (do
-            (if (ne (call bb_special w1) (const u64 0))
-              (do (return (const i64 -100))) (do)))))
+        (set w1 (call bb_mask_low8
+                    (str.load_u64_le_unchecked s16 (const u64 8))
+                    (sub slen (const u64 8)))))
       (do))
     (return (cast wrap i64
               (call bb_write_quoted_words oh pos pref plen slen w0 w1))))
@@ -985,7 +1019,7 @@
           (do (return (const i64 -100))) (do))
         (let o0 (cast wrap i64 (call bb_rd h (const u64 8))))
         (call bb_sw o0 p0 ch)
-        (call bb_sync h (add p0 (const u64 1)))
+        (call bb_setpos h (add p0 (const u64 1)))
         (call bb_wr h (const u64 88) (const u64 1))
         (call bb_push_bypass h kind)
         (return (const i64 0)))
@@ -1003,10 +1037,10 @@
         (if (gt c1 (const u64 0))
           (do
             (call bb_sw o1 p1 (add (shl ch (const u64 8)) (const u64 44)))
-            (call bb_sync h (add p1 (const u64 2))))
+            (call bb_setpos h (add p1 (const u64 2))))
           (do
             (call bb_sw o1 p1 ch)
-            (call bb_sync h (add p1 (const u64 1)))))
+            (call bb_setpos h (add p1 (const u64 1)))))
         (call bb_wr h (const u64 104) (add c1 (const u64 1)))
         (call bb_push_bypass h kind)
         (return (const i64 0)))
@@ -1019,7 +1053,7 @@
           (do (return (const i64 -100))) (do))
         (let o2 (cast wrap i64 (call bb_rd h (const u64 8))))
         (call bb_sw o2 p2 ch)
-        (call bb_sync h (add p2 (const u64 1)))
+        (call bb_setpos h (add p2 (const u64 1)))
         (call bb_wr h (const u64 96) (const u64 1))
         (call bb_push_bypass h kind)
         (return (const i64 0)))
@@ -1042,7 +1076,7 @@
       (do (return (const i64 -100))) (do))
     (let oh (cast wrap i64 (call bb_rd h (const u64 8))))
     (call bb_sw oh pos close)
-    (call bb_sync h (add pos (const u64 1)))
+    (call bb_setpos h (add pos (const u64 1)))
     (let nsp (sub sp (const u64 16)))
     (let sptr (call bb_rd h (const u64 56)))
     (let fp (add sptr nsp))
@@ -1069,7 +1103,7 @@
     (if (ne g (const i64 0)) (do (return g)) (do))
     (let p2 (call bb_put_i64_at h oh p val))
     (if (lt p2 (const i64 0)) (do (return p2)) (do))
-    (call bb_sync h (cast wrap u64 p2))
+    (call bb_setpos h (cast wrap u64 p2))
     (call bb_wr h (const u64 104) (add cnt (const u64 1)))
     (return (const i64 0)))
 
@@ -1087,7 +1121,7 @@
     (if (ne g (const i64 0)) (do (return g)) (do))
     (let p2 (call bb_put_u64_at h oh p val))
     (if (lt p2 (const i64 0)) (do (return p2)) (do))
-    (call bb_sync h (cast wrap u64 p2))
+    (call bb_setpos h (cast wrap u64 p2))
     (call bb_wr h (const u64 104) (add cnt (const u64 1)))
     (return (const i64 0)))
 
@@ -1106,10 +1140,10 @@
     (if val
       (do
         (call bb_sw oh p (const u64 1702195828))
-        (call bb_sync h (add p (const u64 4))))
+        (call bb_setpos h (add p (const u64 4))))
       (do
         (call bb_sw oh p (const u64 435728179558))
-        (call bb_sync h (add p (const u64 5)))))
+        (call bb_setpos h (add p (const u64 5)))))
     (call bb_wr h (const u64 104) (add cnt (const u64 1)))
     (return (const i64 0)))
 
@@ -1126,7 +1160,7 @@
     (let g (call bb_need h p (const u64 16)))
     (if (ne g (const i64 0)) (do (return g)) (do))
     (call bb_sw oh p (const u64 1819047278))
-    (call bb_sync h (add p (const u64 4)))
+    (call bb_setpos h (add p (const u64 4)))
     (call bb_wr h (const u64 104) (add cnt (const u64 1)))
     (return (const i64 0)))
 
@@ -1143,7 +1177,7 @@
     (let p (cast wrap u64 p1))
     (let p2 (call bb_emit_quoted_at h saddr slen oh p))
     (if (lt p2 (const i64 0)) (do (return p2)) (do))
-    (call bb_sync h (cast wrap u64 p2))
+    (call bb_setpos h (cast wrap u64 p2))
     (call bb_wr h (const u64 104) (add cnt (const u64 1)))
     (return (const i64 0)))
 
@@ -1161,7 +1195,7 @@
     (let g (call bb_need h p (const u64 16)))
     (if (ne g (const i64 0)) (do (return g)) (do))
     (call bb_sw oh p ch)
-    (call bb_sync h (add p (const u64 1)))
+    (call bb_setpos h (add p (const u64 1)))
     (call bb_wr h (const u64 104) (add cnt (const u64 1)))
     (return (call bb_push h kind)))
 
@@ -1173,7 +1207,7 @@
     (let pos (cast wrap u64 rp))
     (let oh (cast wrap i64 (call bb_rd h (const u64 8))))
     (call bb_sw oh pos word)
-    (call bb_sync h (add pos wlen))
+    (call bb_setpos h (add pos wlen))
     (return (const i64 0)))
 
   (fn bb_slow_add_u64
@@ -1185,7 +1219,7 @@
     (let oh (cast wrap i64 (call bb_rd h (const u64 8))))
     (let p2 (call bb_put_u64_at h oh pos v))
     (if (lt p2 (const i64 0)) (do (return p2)) (do))
-    (call bb_sync h (cast wrap u64 p2))
+    (call bb_setpos h (cast wrap u64 p2))
     (return (const i64 0)))
 
   (fn bb_slow_add_i64
@@ -1197,7 +1231,7 @@
     (let oh (cast wrap i64 (call bb_rd h (const u64 8))))
     (let p2 (call bb_put_i64_at h oh pos v))
     (if (lt p2 (const i64 0)) (do (return p2)) (do))
-    (call bb_sync h (cast wrap u64 p2))
+    (call bb_setpos h (cast wrap u64 p2))
     (return (const i64 0)))
 
   (fn bb_slow_add_string
@@ -1209,7 +1243,7 @@
     (let oh (cast wrap i64 (call bb_rd h (const u64 8))))
     (let p1 (call bb_emit_quoted_at h addr len oh pos))
     (if (lt p1 (const i64 0)) (do (return p1)) (do))
-    (call bb_sync h (cast wrap u64 p1))
+    (call bb_setpos h (cast wrap u64 p1))
     (return (const i64 0)))
 
   ; ---- Exported builder calls ----
@@ -1262,7 +1296,7 @@
     (let pos (cast wrap u64 rp))
     (let oh (cast wrap i64 (call bb_rd h (const u64 8))))
     (call bb_sw oh pos (const u64 1819047278))
-    (call bb_sync h (add pos (const u64 4)))
+    (call bb_setpos h (add pos (const u64 4)))
     (return (const i64 0)))
 
   (fn builder_add_bool
@@ -1284,10 +1318,10 @@
     (if v
       (do
         (call bb_sw oh pos (const u64 1702195828))
-        (call bb_sync h (add pos (const u64 4))))
+        (call bb_setpos h (add pos (const u64 4))))
       (do
         (call bb_sw oh pos (const u64 435728179558))
-        (call bb_sync h (add pos (const u64 5)))))
+        (call bb_setpos h (add pos (const u64 5)))))
     (return (const i64 0)))
 
   (fn builder_add_u64
@@ -1303,7 +1337,7 @@
     (let pos (cast wrap u64 rp))
     (let oh (cast wrap i64 (call bb_rd h (const u64 8))))
     (let p2 (call bb_put_small_u64 oh pos v))
-    (call bb_sync h p2)
+    (call bb_setpos h p2)
     (return (const i64 0)))
 
   (fn builder_add_i64
@@ -1319,7 +1353,7 @@
     (let pos (cast wrap u64 rp))
     (let oh (cast wrap i64 (call bb_rd h (const u64 8))))
     (let p2 (call bb_put_small_u64 oh pos (cast wrap u64 v)))
-    (call bb_sync h p2)
+    (call bb_setpos h p2)
     (return (const i64 0)))
 
   (fn builder_add_string_addr
@@ -1330,31 +1364,24 @@
     (if (ne v (const i64 0)) (do (return v)) (do))
     (if (gt len (const u64 16))
       (do (return (call bb_slow_add_string h addr len))) (do))
-    (let sstr (call bb_mk_str h addr len))
     (let w0 (const u64 0))
     (let w1 (const u64 0))
     (if (eq len (const u64 0))
       (do)
       (do
-        (set w0 (call bb_load_word_fast sstr addr len))
+        (if (gt (band addr (const u64 4095)) (const u64 4080))
+          (do (return (call bb_slow_add_string h addr len))) (do))
+        (let s16 (call bb_mk_str16 h addr))
+        (if (ne (call bb_special_v16 s16 len) (const u32 0))
+          (do (return (call bb_slow_add_string h addr len))) (do))
+        (set w0 (str.load_u64_le_unchecked s16 (const u64 0)))
         (if (lt len (const u64 8))
-          (do
-            (if (ne (call bb_special_n w0 len) (const u64 0))
-              (do (return (call bb_slow_add_string h addr len))) (do)))
-          (do
-            (if (ne (call bb_special w0) (const u64 0))
-              (do (return (call bb_slow_add_string h addr len))) (do))))
+          (do (set w0 (call bb_mask_low8 w0 len))) (do))
         (if (gt len (const u64 8))
           (do
-            (let r1 (sub len (const u64 8)))
-            (set w1 (call bb_load_word_at_fast sstr addr (const u64 8) r1))
-            (if (lt r1 (const u64 8))
-              (do
-                (if (ne (call bb_special_n w1 r1) (const u64 0))
-                  (do (return (call bb_slow_add_string h addr len))) (do)))
-              (do
-                (if (ne (call bb_special w1) (const u64 0))
-                  (do (return (call bb_slow_add_string h addr len))) (do)))))
+            (set w1 (call bb_mask_low8
+                        (str.load_u64_le_unchecked s16 (const u64 8))
+                        (sub len (const u64 8)))))
           (do))))
     (let rp (call bb_fast_pre h (add len (const u64 16))))
     (if (eq rp (const i64 -100))
@@ -1364,7 +1391,7 @@
     (let oh (cast wrap i64 (call bb_rd h (const u64 8))))
     (let p2 (call bb_write_quoted_words oh pos (const u64 34) (const u64 1)
                 len w0 w1))
-    (call bb_sync h p2)
+    (call bb_setpos h p2)
     (return (const i64 0)))
 
   (fn builder_key_addr
@@ -1382,7 +1409,7 @@
     (let kstr (call bb_mk_str h addr len))
     (let p1 (call bb_emit_key_at h kstr len oh pos (gt cnt (const u64 0))))
     (if (lt p1 (const i64 0)) (do (return p1)) (do))
-    (call bb_sync h (cast wrap u64 p1))
+    (call bb_setpos h (cast wrap u64 p1))
     (call bb_wr h (const u64 104) (add cnt (const u64 1)))
     (call bb_wr h (const u64 96) (const u64 257))
     (return (const i64 0)))
@@ -1404,13 +1431,12 @@
     (if (gt (add (add pos klen) (const u64 16)) cap)
       (do (return (call bb_slow_key_null h kaddr klen))) (do))
     (let oh (cast wrap i64 (call bb_rd h (const u64 8))))
-    (let kstr (call bb_mk_str h kaddr klen))
-    (let p1 (call bb_fast_key_open h kstr kaddr klen oh pos (gt cnt (const u64 0))))
+    (let p1 (call bb_fast_key_open h kaddr klen oh pos (gt cnt (const u64 0))))
     (if (lt p1 (const i64 0))
       (do (return (call bb_slow_key_null h kaddr klen))) (do))
     (let p (cast wrap u64 p1))
     (call bb_sw oh p (const u64 119213082425890))
-    (call bb_sync h (add p (const u64 6)))
+    (call bb_setpos h (add p (const u64 6)))
     (call bb_wr h (const u64 104) (add cnt (const u64 1)))
     (return (const i64 0)))
 
@@ -1432,18 +1458,17 @@
     (if (gt (add (add pos klen) (const u64 16)) cap)
       (do (return (call bb_slow_key_bool h kaddr klen val))) (do))
     (let oh (cast wrap i64 (call bb_rd h (const u64 8))))
-    (let kstr (call bb_mk_str h kaddr klen))
-    (let p1 (call bb_fast_key_open h kstr kaddr klen oh pos (gt cnt (const u64 0))))
+    (let p1 (call bb_fast_key_open h kaddr klen oh pos (gt cnt (const u64 0))))
     (if (lt p1 (const i64 0))
       (do (return (call bb_slow_key_bool h kaddr klen val))) (do))
     (let p (cast wrap u64 p1))
     (if val
       (do
         (call bb_sw oh p (const u64 111555105798690))
-        (call bb_sync h (add p (const u64 6))))
+        (call bb_setpos h (add p (const u64 6))))
       (do
         (call bb_sw oh p (const u64 28555881975527970))
-        (call bb_sync h (add p (const u64 7)))))
+        (call bb_setpos h (add p (const u64 7)))))
     (call bb_wr h (const u64 104) (add cnt (const u64 1)))
     (return (const i64 0)))
 
@@ -1465,14 +1490,13 @@
     (if (gt (add (add pos klen) (const u64 16)) cap)
       (do (return (call bb_slow_key_u64 h kaddr klen val))) (do))
     (let oh (cast wrap i64 (call bb_rd h (const u64 8))))
-    (let kstr (call bb_mk_str h kaddr klen))
-    (let p1 (call bb_fast_key_open h kstr kaddr klen oh pos (gt cnt (const u64 0))))
+    (let p1 (call bb_fast_key_open h kaddr klen oh pos (gt cnt (const u64 0))))
     (if (lt p1 (const i64 0))
       (do (return (call bb_slow_key_u64 h kaddr klen val))) (do))
     (let p (cast wrap u64 p1))
     (let p2 (call bb_put_small_u64_pref oh p (const u64 14882)
                 (const u64 2) val))
-    (call bb_sync h p2)
+    (call bb_setpos h p2)
     (call bb_wr h (const u64 104) (add cnt (const u64 1)))
     (return (const i64 0)))
 
@@ -1495,14 +1519,13 @@
     (if (gt (add (add pos klen) (const u64 16)) cap)
       (do (return (call bb_slow_key_i64 h kaddr klen val))) (do))
     (let oh (cast wrap i64 (call bb_rd h (const u64 8))))
-    (let kstr (call bb_mk_str h kaddr klen))
-    (let p1 (call bb_fast_key_open h kstr kaddr klen oh pos (gt cnt (const u64 0))))
+    (let p1 (call bb_fast_key_open h kaddr klen oh pos (gt cnt (const u64 0))))
     (if (lt p1 (const i64 0))
       (do (return (call bb_slow_key_i64 h kaddr klen val))) (do))
     (let p (cast wrap u64 p1))
     (let p2 (call bb_put_small_u64_pref oh p (const u64 14882)
                 (const u64 2) (cast wrap u64 val)))
-    (call bb_sync h p2)
+    (call bb_setpos h p2)
     (call bb_wr h (const u64 104) (add cnt (const u64 1)))
     (return (const i64 0)))
 
@@ -1526,17 +1549,15 @@
     (if (gt (add (add pos klen) (add slen (const u64 20))) cap)
       (do (return (call bb_slow_key_string h kaddr klen saddr slen))) (do))
     (let oh (cast wrap i64 (call bb_rd h (const u64 8))))
-    (let kstr (call bb_mk_str h kaddr klen))
-    (let p1 (call bb_fast_key_open h kstr kaddr klen oh pos (gt cnt (const u64 0))))
+    (let p1 (call bb_fast_key_open h kaddr klen oh pos (gt cnt (const u64 0))))
     (if (lt p1 (const i64 0))
       (do (return (call bb_slow_key_string h kaddr klen saddr slen))) (do))
     (let p (cast wrap u64 p1))
-    (let sstr (call bb_mk_str h saddr slen))
-    (let p2 (call bb_fast_quoted_pref sstr saddr slen oh p
+    (let p2 (call bb_fast_quoted_pref h saddr slen oh p
                 (const u64 2243106) (const u64 3)))
     (if (lt p2 (const i64 0))
       (do (return (call bb_slow_key_string h kaddr klen saddr slen))) (do))
-    (call bb_sync h (cast wrap u64 p2))
+    (call bb_setpos h (cast wrap u64 p2))
     (call bb_wr h (const u64 104) (add cnt (const u64 1)))
     (return (const i64 0)))
 
@@ -1562,14 +1583,13 @@
       (do (return (call bb_slow_key_begin h kaddr klen (const u64 1)
                      (const u64 123)))) (do))
     (let oh (cast wrap i64 (call bb_rd h (const u64 8))))
-    (let kstr (call bb_mk_str h kaddr klen))
-    (let p1 (call bb_fast_key_open h kstr kaddr klen oh pos (gt cnt (const u64 0))))
+    (let p1 (call bb_fast_key_open h kaddr klen oh pos (gt cnt (const u64 0))))
     (if (lt p1 (const i64 0))
       (do (return (call bb_slow_key_begin h kaddr klen (const u64 1)
                      (const u64 123)))) (do))
     (let p (cast wrap u64 p1))
     (call bb_sw oh p (const u64 8075810))
-    (call bb_sync h (add p (const u64 3)))
+    (call bb_setpos h (add p (const u64 3)))
     (call bb_wr h (const u64 104) (add cnt (const u64 1)))
     (call bb_push_bypass h (const u64 1))
     (return (const i64 0)))
@@ -1596,14 +1616,13 @@
       (do (return (call bb_slow_key_begin h kaddr klen (const u64 2)
                      (const u64 91)))) (do))
     (let oh (cast wrap i64 (call bb_rd h (const u64 8))))
-    (let kstr (call bb_mk_str h kaddr klen))
-    (let p1 (call bb_fast_key_open h kstr kaddr klen oh pos (gt cnt (const u64 0))))
+    (let p1 (call bb_fast_key_open h kaddr klen oh pos (gt cnt (const u64 0))))
     (if (lt p1 (const i64 0))
       (do (return (call bb_slow_key_begin h kaddr klen (const u64 2)
                      (const u64 91)))) (do))
     (let p (cast wrap u64 p1))
     (call bb_sw oh p (const u64 5978658))
-    (call bb_sync h (add p (const u64 3)))
+    (call bb_setpos h (add p (const u64 3)))
     (call bb_wr h (const u64 104) (add cnt (const u64 1)))
     (call bb_push_bypass h (const u64 2))
     (return (const i64 0)))
@@ -2094,7 +2113,7 @@
         (set r (call b_append_str h "0.0"))
         (if (ne r (const i64 0)) (do (return r)) (do))
         (let pos_zero (call bb_rd h (const u64 40)))
-        (call bb_sync h pos_zero)
+        (call bb_setpos h pos_zero)
         (return (const i64 0)))
       (do))
     (if (and (ge ax (const f64 0.000001))
@@ -2103,7 +2122,7 @@
       (do (set r (call b_emit_sci_float h ax))))
     (if (ne r (const i64 0)) (do (return r)) (do))
     (let pos_end (call bb_rd h (const u64 40)))
-    (call bb_sync h pos_end)
+    (call bb_setpos h pos_end)
     (return (const i64 0)))
 
   (fn b_value_f64_ready
@@ -2111,7 +2130,7 @@
     (params (h i64) (x f64)) (ret i64) (effects alloc)
     (let rp (call bb_pre_value h (const u64 48)))
     (if (lt rp (const i64 0)) (do (return rp)) (do))
-    (call bb_sync h (cast wrap u64 rp))
+    (call bb_setpos h (cast wrap u64 rp))
     (return (call b_emit_f64_core h x)))
 
   (fn builder_add_f64
@@ -2143,7 +2162,7 @@
     (let p (cast wrap u64 p1))
     (let g (call bb_need h p (const u64 48)))
     (if (ne g (const i64 0)) (do (return g)) (do))
-    (call bb_sync h p)
+    (call bb_setpos h p)
     (call bb_wr h (const u64 104) (add cnt (const u64 1)))
     (return (call b_emit_f64_core h val)))
 
