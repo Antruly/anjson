@@ -1,8 +1,8 @@
 # anjson C ABI
 
 anjson ships a C ABI shared library (`build/libanjson.so`) so C, C++, Python,
-Rust, Go and other languages can parse, validate, minify and query JSON without
-embedding the AnLang toolchain. The implementation lives in `src/capi.anl`
+Rust, Go and other languages can parse, validate, minify, query and build
+compact JSON without embedding the AnLang toolchain. The implementation lives in `src/capi.anl`
 (`(module anjson.capi)`), which imports `src/anjson.anl` and exports plain C
 symbols via `(export c)`. The public declarations are in
 [`include/anjson.h`](../include/anjson.h).
@@ -69,6 +69,8 @@ library concurrently.
 | `ANJSON_ERR_MISSING` | -3 | path missing or value type mismatch |
 | `ANJSON_ERR_PARSE` | -4 | input is not valid JSON |
 | `ANJSON_ERR_BUFFER_TOO_SMALL` | -5 | `cap` is smaller than required |
+| `ANJSON_ERR_STATE` | -6 | builder structural/state error (sticky until reset) |
+| `ANJSON_ERR_NONFINITE` | -7 | builder rejected NaN or +/-Infinity (sticky until reset) |
 
 | Type code | Meaning |
 | ---: | --- |
@@ -166,6 +168,76 @@ Validate and remove whitespace outside JSON strings, writing the result to
 As with `anjson_path_string`, `out == NULL` with `cap == 0` is a size query.
 Strings inside the JSON are preserved byte-for-byte, including escapes and
 UTF-8.
+
+## JSON builder/writer
+
+The native C ABI also includes a compact streaming JSON builder/writer
+(`src/builder.anl`, exported from `build/libanjson.so`, declarations in
+`include/anjson.h`). It appends JSON bytes directly into a reusable internal
+buffer with no per-value DOM allocation, and is designed for workloads such as
+HttpArena/libuvcpp's `/json` handler.
+
+```c
+typedef int64_t anjson_builder;
+
+int64_t anjson_builder_new(void);                 /* 0 on allocation failure */
+void    anjson_builder_free(int64_t b);           /* b <= 0 is a no-op */
+int64_t anjson_builder_reset(int64_t b);          /* keep buffers, clear state/error */
+int64_t anjson_builder_reserve(int64_t b, size_t cap);
+
+int64_t anjson_builder_begin_object(int64_t b);
+int64_t anjson_builder_end_object(int64_t b);
+int64_t anjson_builder_begin_array(int64_t b);
+int64_t anjson_builder_end_array(int64_t b);
+int64_t anjson_builder_key(int64_t b, const uint8_t *key, size_t len);
+int64_t anjson_builder_add_null(int64_t b);
+int64_t anjson_builder_add_bool(int64_t b, bool value);
+int64_t anjson_builder_add_i64(int64_t b, int64_t value);
+int64_t anjson_builder_add_u64(int64_t b, uint64_t value);
+int64_t anjson_builder_add_f64(int64_t b, double value);
+int64_t anjson_builder_add_string(int64_t b, const uint8_t *str, size_t len);
+
+/* Combined key+value convenience calls (validate all args before writing). */
+int64_t anjson_builder_key_null(int64_t b, const uint8_t *key, size_t klen);
+int64_t anjson_builder_key_bool(int64_t b, const uint8_t *key, size_t klen, bool v);
+int64_t anjson_builder_key_i64(int64_t b, const uint8_t *key, size_t klen, int64_t v);
+int64_t anjson_builder_key_u64(int64_t b, const uint8_t *key, size_t klen, uint64_t v);
+int64_t anjson_builder_key_f64(int64_t b, const uint8_t *key, size_t klen, double v);
+int64_t anjson_builder_key_string(int64_t b, const uint8_t *key, size_t klen,
+                                  const uint8_t *str, size_t len);
+int64_t anjson_builder_key_begin_object(int64_t b, const uint8_t *key, size_t klen);
+int64_t anjson_builder_key_begin_array(int64_t b, const uint8_t *key, size_t klen);
+
+const uint8_t *anjson_builder_data(int64_t b);    /* borrowed, complete only */
+size_t         anjson_builder_len(int64_t b);     /* 0 unless complete */
+bool           anjson_builder_complete(int64_t b);
+int64_t        anjson_builder_error(int64_t b);   /* sticky code, 0 if none */
+int64_t anjson_builder_write_into(int64_t b, uint8_t *out, size_t cap,
+                                  size_t *out_len);
+```
+
+- **Ownership/lifetime.** `anjson_builder_new()` returns an independent
+  single-threaded handle. `anjson_builder_free()` releases the output buffer
+  and container stack. `anjson_builder_reset()` truncates the output to zero
+  and clears state/error while retaining allocations for reuse.
+- **Data view.** `anjson_builder_data()` returns a borrowed pointer to the
+  compact JSON bytes only for a complete, error-free builder; it is valid until
+  the next mutation, reset or free and is not NUL terminated. `write_into()`
+  copies with the same two-phase semantics and NUL rule as `anjson_minify()`.
+- **Formatting.** Keys/strings are escaped like yyjson's default writer
+  (`\"`, `\\`, `\b`, `\f`, `\n`, `\r`, `\t`, `\u00XX` uppercase; `/`,
+  UTF-8 and arbitrary bytes >= 0x20 pass through). Output is compact and keeps
+  object insertion order (duplicate keys allowed). Integers cover full
+  `int64_t`/`uint64_t` ranges. Finite doubles use yyjson/ECMAScript compact
+  notation; NaN/Infinity return `ANJSON_ERR_NONFINITE`.
+- **Errors.** Structural misuse (key outside an object, missing key, double
+  key, mismatched/unclosed container, value after root) returns
+  `ANJSON_ERR_STATE`. Builder errors are sticky until `reset()`; invalid
+  pointer/length arguments return `ANJSON_ERR_INVALID_ARGUMENT` without
+  changing state. `data()`/`len()`/`write_into()` reject incomplete builders.
+- **Full details and benchmark:** see [`JSON_BUILDER.md`](JSON_BUILDER.md) for
+  formatting rules, examples, limitations and the same-payload HttpArena
+  `/json` benchmark against upstream yyjson 0.13.0 mutable serialization.
 
 ## C example
 
@@ -377,6 +449,13 @@ same-source benchmark comparison.
   fallback) and then calls `minify_or`. Because `minify_or` can return a
   zero-copy view of the input when no whitespace is present, the result is
   copied into an output buffer before the temporary input handle is freed.
+- **Builder handle.** The builder id is a 64-byte AnLang `bytes` handle used as
+  a meta record: magic, output `bytes` handle, frame-stack `bytes` handle,
+  depth, root-started/root-complete flags, sticky error and stack capacity.
+  Container frames are 24-byte records `(kind, state, count)` in the stack
+  buffer. Output is appended through the output `bytes` handle; `reset()`
+  truncates it to zero without shrinking capacity. `data()`/`len()` borrow the
+  handle only when the root value is complete and no sticky error is set.
 - **Exported symbols.** Only the functions listed above are exported:
 
   ```text
@@ -386,6 +465,21 @@ same-source benchmark comparison.
   anjson_path_i64         anjson_path_f64
   anjson_path_bool        anjson_path_string
   anjson_validate         anjson_minify
+
+  anjson_builder_new            anjson_builder_free
+  anjson_builder_reset          anjson_builder_reserve
+  anjson_builder_begin_object   anjson_builder_begin_array
+  anjson_builder_end_object     anjson_builder_end_array
+  anjson_builder_key            anjson_builder_add_null
+  anjson_builder_add_bool       anjson_builder_add_i64
+  anjson_builder_add_u64        anjson_builder_add_f64
+  anjson_builder_add_string     anjson_builder_data
+  anjson_builder_len            anjson_builder_complete
+  anjson_builder_error          anjson_builder_write_into
+  anjson_builder_key_null       anjson_builder_key_bool
+  anjson_builder_key_i64        anjson_builder_key_u64
+  anjson_builder_key_f64        anjson_builder_key_string
+  anjson_builder_key_begin_object  anjson_builder_key_begin_array
   ```
 
   Check locally with:
@@ -402,9 +496,11 @@ same-source benchmark comparison.
   validation.
 - Only Linux ELF x86-64 is currently supported by `anlangc build --shared`;
   Windows/macOS export support depends on the AnLang toolchain.
-- The library exposes only byte-buffer strings, scalar lookups and the
-  validator/writer entry points above; there is no streaming parser, DOM
-  iteration API or callback interface in the C ABI yet.
+- The library exposes byte-buffer strings, scalar lookups, the compact
+  streaming builder/writer, and validation/minify entry points; there is no
+  streaming parser, DOM iteration/mutation API, `add_json_from_doc` helper or
+  callback interface in the C ABI yet. Builder serialization is compact only
+  and rejects non-finite doubles.
 - Strings returned by `anjson_path_string` can contain arbitrary bytes
   including NUL; always use the returned length and do not rely on NUL
   termination unless you allocated `cap >= len + 1`.

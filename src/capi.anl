@@ -3,6 +3,17 @@
   (import "./anjson.anl"
     (only parse_result free_handle value_type path_type path_len
           path_u64 path_i64 path_f64 path_bool path_string validate minify_or))
+  (import "./builder.anl"
+    (only builder_new builder_free builder_reset builder_reserve
+          builder_error builder_complete builder_data_addr builder_len
+          builder_begin_object builder_begin_array
+          builder_end_object builder_end_array
+          builder_key_addr builder_add_null builder_add_bool
+          builder_add_i64 builder_add_u64 builder_add_f64
+          builder_add_string_addr builder_write_into_addr
+          builder_key_null builder_key_bool builder_key_i64
+          builder_key_u64 builder_key_f64 builder_key_string_addr
+          builder_key_begin_object builder_key_begin_array))
 
   ; Error codes (kept in sync with include/anjson.h):
   ;   0 OK, -1 INVALID_ARGUMENT, -2 NO_MEMORY, -3 MISSING,
@@ -350,4 +361,176 @@
       (do))
     (ptr.store out_len n)
     (return (const i64 0)))
+
+  ; ---- JSON builder/writer exports ----
+
+  (fn anjson_builder_new
+    (doc "create a compact JSON builder; returns an opaque handle or 0")
+    (params) (ret i64) (effects alloc) (export c)
+    (return (call builder_new)))
+
+  (fn anjson_builder_free
+    (doc "release a builder handle and its buffers")
+    (params (b i64)) (ret unit) (effects alloc) (export c)
+    (call builder_free b)
+    (return (const unit)))
+
+  (fn anjson_builder_reset
+    (doc "reset builder state and output length while reusing buffers")
+    (params (b i64)) (ret i64) (effects alloc) (export c)
+    (return (call builder_reset b)))
+
+  (fn anjson_builder_reserve
+    (doc "reserve output buffer capacity in bytes")
+    (params (b i64) (cap u64)) (ret i64) (effects alloc) (export c)
+    (return (call builder_reserve b cap)))
+
+  (fn anjson_builder_begin_object
+    (doc "begin a JSON object value")
+    (params (b i64)) (ret i64) (effects alloc) (export c)
+    (return (call builder_begin_object b)))
+
+  (fn anjson_builder_end_object
+    (doc "close the innermost JSON object")
+    (params (b i64)) (ret i64) (effects alloc) (export c)
+    (return (call builder_end_object b)))
+
+  (fn anjson_builder_begin_array
+    (doc "begin a JSON array value")
+    (params (b i64)) (ret i64) (effects alloc) (export c)
+    (return (call builder_begin_array b)))
+
+  (fn anjson_builder_end_array
+    (doc "close the innermost JSON array")
+    (params (b i64)) (ret i64) (effects alloc) (export c)
+    (return (call builder_end_array b)))
+
+  (fn anjson_builder_key
+    (doc "append an escaped object key and its colon separator")
+    (params (b i64) (key (rawptr u8)) (key_len u64))
+    (ret i64) (effects alloc) (safety unsafe) (export c)
+    (let addr (unsafe (ptr.to_u64 key)))
+    (return (call builder_key_addr b addr key_len)))
+
+  (fn anjson_builder_add_null
+    (doc "append a JSON null value")
+    (params (b i64)) (ret i64) (effects alloc) (export c)
+    (return (call builder_add_null b)))
+
+  (fn anjson_builder_add_bool
+    (doc "append a JSON boolean value")
+    (params (b i64) (v bool)) (ret i64) (effects alloc) (export c)
+    (return (call builder_add_bool b v)))
+
+  (fn anjson_builder_add_i64
+    (doc "append a signed 64-bit integer value")
+    (params (b i64) (v i64)) (ret i64) (effects alloc) (export c)
+    (return (call builder_add_i64 b v)))
+
+  (fn anjson_builder_add_u64
+    (doc "append an unsigned 64-bit integer value")
+    (params (b i64) (v u64)) (ret i64) (effects alloc) (export c)
+    (return (call builder_add_u64 b v)))
+
+  (fn anjson_builder_add_f64
+    (doc "append a finite double value; NaN and Infinity return -7")
+    (params (b i64) (v f64)) (ret i64) (effects alloc) (export c)
+    (return (call builder_add_f64 b v)))
+
+  (fn anjson_builder_add_string
+    (doc "append an escaped JSON string value from a byte pointer and length")
+    (params (b i64) (str (rawptr u8)) (len u64))
+    (ret i64) (effects alloc) (safety unsafe) (export c)
+    (let addr (unsafe (ptr.to_u64 str)))
+    (return (call builder_add_string_addr b addr len)))
+
+  (fn anjson_builder_key_null
+    (doc "append an object key and a JSON null value")
+    (params (b i64) (key (rawptr u8)) (key_len u64))
+    (ret i64) (effects alloc) (safety unsafe) (export c)
+    (let kaddr (unsafe (ptr.to_u64 key)))
+    (return (call builder_key_null b kaddr key_len)))
+
+  (fn anjson_builder_key_bool
+    (doc "append an object key and a JSON boolean value")
+    (params (b i64) (key (rawptr u8)) (key_len u64) (v bool))
+    (ret i64) (effects alloc) (safety unsafe) (export c)
+    (let kaddr (unsafe (ptr.to_u64 key)))
+    (return (call builder_key_bool b kaddr key_len v)))
+
+  (fn anjson_builder_key_i64
+    (doc "append an object key and a signed 64-bit integer value")
+    (params (b i64) (key (rawptr u8)) (key_len u64) (v i64))
+    (ret i64) (effects alloc) (safety unsafe) (export c)
+    (let kaddr (unsafe (ptr.to_u64 key)))
+    (return (call builder_key_i64 b kaddr key_len v)))
+
+  (fn anjson_builder_key_u64
+    (doc "append an object key and an unsigned 64-bit integer value")
+    (params (b i64) (key (rawptr u8)) (key_len u64) (v u64))
+    (ret i64) (effects alloc) (safety unsafe) (export c)
+    (let kaddr (unsafe (ptr.to_u64 key)))
+    (return (call builder_key_u64 b kaddr key_len v)))
+
+  (fn anjson_builder_key_f64
+    (doc "append an object key and a finite double value")
+    (params (b i64) (key (rawptr u8)) (key_len u64) (v f64))
+    (ret i64) (effects alloc) (safety unsafe) (export c)
+    (let kaddr (unsafe (ptr.to_u64 key)))
+    (return (call builder_key_f64 b kaddr key_len v)))
+
+  (fn anjson_builder_key_string
+    (doc "append an object key and an escaped string value")
+    (params (b i64) (key (rawptr u8)) (key_len u64)
+            (str (rawptr u8)) (len u64))
+    (ret i64) (effects alloc) (safety unsafe) (export c)
+    (let kaddr (unsafe (ptr.to_u64 key)))
+    (let saddr (unsafe (ptr.to_u64 str)))
+    (return (call builder_key_string_addr b kaddr key_len saddr len)))
+
+  (fn anjson_builder_key_begin_object
+    (doc "append an object key and begin a nested object value")
+    (params (b i64) (key (rawptr u8)) (key_len u64))
+    (ret i64) (effects alloc) (safety unsafe) (export c)
+    (let kaddr (unsafe (ptr.to_u64 key)))
+    (return (call builder_key_begin_object b kaddr key_len)))
+
+  (fn anjson_builder_key_begin_array
+    (doc "append an object key and begin a nested array value")
+    (params (b i64) (key (rawptr u8)) (key_len u64))
+    (ret i64) (effects alloc) (safety unsafe) (export c)
+    (let kaddr (unsafe (ptr.to_u64 key)))
+    (return (call builder_key_begin_array b kaddr key_len)))
+
+  (fn anjson_builder_data
+    (doc "return a borrowed pointer to completed compact JSON bytes, or NULL")
+    (params (b i64)) (ret (rawptr u8)) (effects alloc) (safety unsafe) (export c)
+    (let a (call builder_data_addr b))
+    (if (eq a (const u64 0))
+      (do (return (unsafe (ptr.null u8)))) (do))
+    (return (unsafe (ptr.from_u64 u8 a))))
+
+  (fn anjson_builder_len
+    (doc "return the byte length of completed JSON output, or 0")
+    (params (b i64)) (ret u64) (effects alloc) (export c)
+    (return (call builder_len b)))
+
+  (fn anjson_builder_complete
+    (doc "return whether the builder has exactly one finished root value")
+    (params (b i64)) (ret bool) (effects alloc) (export c)
+    (return (call builder_complete b)))
+
+  (fn anjson_builder_error
+    (doc "return the builder sticky error code, 0 when none")
+    (params (b i64)) (ret i64) (effects alloc) (export c)
+    (return (call builder_error b)))
+
+  (fn anjson_builder_write_into
+    (doc "copy completed compact JSON into a caller buffer (two-phase)")
+    (params (b i64) (out (rawptr-mut u8)) (cap u64) (out_len (rawptr-mut u64)))
+    (ret i64) (effects alloc) (safety unsafe) (export c)
+    (let out_addr (unsafe (ptr.to_u64 out)))
+    (let len_addr (unsafe (ptr.to_u64 out_len)))
+    (return (call builder_write_into_addr b out_addr cap len_addr)))
+
 )

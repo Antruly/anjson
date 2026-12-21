@@ -47,6 +47,12 @@ AnLang module (`src/anjson.anl`):
 - **Writer and formatter.** `escape`, `quote`, `unescape_or`, `minify_or` and
   `pretty_or` use compact `bytes.*` buffers and SIMD chunk scans; `minify_or`
   returns whitespace-free input unchanged.
+- **Native C JSON builder/writer.** `src/builder.anl` adds a streaming compact
+  JSON builder (`anjson_builder_*` in the C ABI): objects/arrays, escaped
+  keys/strings (embedded NUL, `\u00XX`/short escapes), full 64-bit integers,
+  yyjson-compatible finite float formatting, sticky state errors, reusable
+  reset buffer and zero-copy `data()`/`len()` or `write_into()` output. See
+  [`docs/JSON_BUILDER.md`](docs/JSON_BUILDER.md).
 - **JSON Pointer.** `pointer_escape`, `pointer_unescape_or` and
   `pointer_join_or` implement RFC 6901 token handling with strict fallback
   semantics.
@@ -65,11 +71,13 @@ make check                 # static check of the library, C ABI wrapper and harn
 make build                 # build the smoke program
 make lib                   # build the C ABI shared library (build/libanjson.so)
 make capi-test             # run the C ABI ctypes and C11 smoke tests
+make builder-test          # run the JSON builder ctypes and C11 smoke tests
 make yyjson-compat         # build the yyjson-compatible subset (build/libanjson_yyjson.so)
 make yyjson-compat-test    # run the yyjson-compat C11 smoke test and symbol check
-make test                  # check/build + parity (113 cases) + all smoke suites + capi-test
+make test                  # check/build + parity (113 cases) + smoke + capi-test + builder-test
 make bench                 # DOM/validation/query/writer benchmarks (yyjson optional)
 make bench-cabi            # C ABI / FFI overhead benchmark (rebuilds lib; not in CI)
+make bench-json-builder    # HttpArena /json builder benchmark vs yyjson (docs/JSON_BUILDER.md)
 make bench-yyjson-compat   # same C program vs reference yyjson (needs yyjson source)
 make bench-corpora         # standard corpora + fairness matrix (docs/VALIDATION.md)
 make json-testsuite-test   # JSONTestSuite 318 files + deep nesting (optional suite data)
@@ -126,9 +134,11 @@ full export list and semantics, and `tests/` for executable examples.
 ## C ABI / calling from other languages
 
 `make lib` builds `build/libanjson.so` with `anlangc build --shared`. The
-wrapper in `src/capi.anl` (`(module anjson.capi)`) exports 12 C symbols
-declared in [`include/anjson.h`](include/anjson.h); the full reference is in
-[`docs/C_API.md`](docs/C_API.md). The toolchain must include `build --shared`
+wrapper in `src/capi.anl` (`(module anjson.capi)`) exports 40 C symbols (12
+parse/query/validate/minify + 28 builder/writer) declared in
+[`include/anjson.h`](include/anjson.h); the full reference is in
+[`docs/C_API.md`](docs/C_API.md) and the builder/HttpArena benchmark is in
+[`docs/JSON_BUILDER.md`](docs/JSON_BUILDER.md). The toolchain must include `build --shared`
 and the raw-memory bridge primitives (`bytes.new_from_raw`,
 `bytes.copy_to_raw`, `bytes.append_raw`), currently provided by the AnLang
 `feat/c-abi-shared` branch.
@@ -196,7 +206,12 @@ immediately. `anjson_path_string` and `anjson_minify` write into caller buffers:
 on success `*out_len` is the byte length excluding an optional trailing NUL,
 which is written only when `out != NULL` and `cap >= len + 1`;
 `ANJSON_ERR_BUFFER_TOO_SMALL` (-5) leaves `out` untouched and sets `*out_len`
-to the required length; `out == NULL, cap == 0` is a size query.
+to the required length; `out == NULL, cap == 0` is a size query. The native
+builder (`anjson_builder_new`/`reset`/`free`, `begin_object`/`end_object`,
+`begin_array`/`end_array`, `key`, `add_null/bool/i64/u64/f64/string`, combined
+`key_*` helpers, `data`/`len`/`complete`/`error`/`write_into`) appends compact
+JSON into a reusable buffer; builder errors are sticky until reset and NaN or
+Infinity doubles return `ANJSON_ERR_NONFINITE` (-7).
 
 Limitations: AnLang `string` values cannot appear in `(export c)` signatures,
 so all strings cross as `(pointer, length)` byte buffers; handles are
@@ -306,7 +321,8 @@ Pre-1.0 and under active development. All suites pass on Linux x86_64 with the
 pinned AnLang toolchain snapshot: 113-case native/interpreter parity
 (`deep=2000/10000`, `reuse=1000`, ASan leak checks), smoke suites for escaping,
 query paths, writers, unescaping and JSON Pointer, the C ABI ctypes/C11 smoke
-tests (`make capi-test`), the yyjson-compat C11 smoke test
+tests (`make capi-test`), the JSON builder ctypes/C11 smoke tests
+(`make builder-test`), the yyjson-compat C11 smoke test
 (`make yyjson-compat-test`), JSONTestSuite conformance (318 files: 95 `y_`, 188
 `n_`, 35 `i_`; all `y_`/`n_` pass, 318/318 native AnLang consistency, 0 `i_`
 differences vs yyjson default in the recorded run), deep nesting 10k/100k
@@ -322,6 +338,8 @@ Known limitations and missing compiler primitives are discussed in
 - [`docs/API.md`](docs/API.md) — API reference and full export list.
 - [`docs/C_API.md`](docs/C_API.md) — C ABI header, error codes, ownership and
   C/Python examples.
+- [`docs/JSON_BUILDER.md`](docs/JSON_BUILDER.md) — native JSON builder/writer
+  API, formatting rules, limitations and HttpArena `/json` benchmark.
 - [`docs/YYJSON_COMPAT.md`](docs/YYJSON_COMPAT.md) — yyjson-compatible API
   subset, differences, attribution and benchmark.
 - [`compat/yyjson/README.md`](compat/yyjson/README.md) — compat header/library

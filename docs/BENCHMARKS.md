@@ -47,6 +47,14 @@ below. `make bench-yyjson-compat` compiles one subset-only C query program
 against reference yyjson 0.13.0 and `build/libanjson_yyjson.so`; results and
 protocol are in [`YYJSON_COMPAT.md`](YYJSON_COMPAT.md).
 
+`make bench-json-builder` runs `tests/bench/bench_json_builder.py` on the
+HttpArena `dataset.json` 50-item `/json` response shape: anjson's native
+builder (`anjson_builder_reset` reuse) vs upstream yyjson 0.13.0 mutable
+serialization (`yyjson_mut_*` + `yyjson_mut_write`), with byte/checksum parity
+checks for every `(count,m)` pair. The recorded run and API details are in
+[`JSON_BUILDER.md`](JSON_BUILDER.md) (outputs are byte-identical; anjson is
+currently ~1.3x–1.76x slower than yyjson's inline mutable API).
+
 `make bench-corpora` (not part of `make bench` or CI; it builds baseline/native
 C ABI libraries and the C/AnLang drivers) runs `tests/bench/bench_corpora.py`
 for the standard-corpus benchmark: twitter.json, citm_catalog.json and
