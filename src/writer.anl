@@ -3670,40 +3670,94 @@
     (ret u64) (effects alloc)
     (call w_st8 (add op pos) (const u32 34))
     (let p (add pos (const u64 1)))
+    (if (eq len (const u64 0))
+      (do
+        (call w_st8 (add op p) (const u32 34))
+        (return (add p (const u64 1))))
+      (do))
+    (if (and (le len (const u64 8)) (le (add off (const u64 8)) arenalen))
+      (do
+        (let xs (call w_rl base off))
+        (if (not (call w_fst_danger_word xs))
+          (do
+            (call w_st64 (add op p) xs)
+            (call w_st8 (add op (add p len)) (const u32 34))
+            (return (add p (add len (const u64 1)))))
+          (do
+            (let is (const u64 0))
+            (while (lt is len)
+              (do
+                (let cs (band (shr xs (shl is (const u64 3))) (const u64 255)))
+                (if (or (lt cs (const u64 32))
+                        (or (eq cs (const u64 34)) (eq cs (const u64 92))))
+                  (do (set p (call w_fst_esc_byte op p (cast wrap u32 cs))))
+                  (do
+                    (call w_st8 (add op p) (cast wrap u32 cs))
+                    (set p (add p (const u64 1)))))
+                (set is (add is (const u64 1)))))
+            (call w_st8 (add op p) (const u32 34))
+            (return (add p (const u64 1))))))
+      (do))
+    (if (and (le len (const u64 16))
+             (and (gt len (const u64 8))
+                  (le (add off (const u64 16)) arenalen)))
+      (do
+        (let xa (call w_rl base off))
+        (let xb (call w_rl base (add off (sub len (const u64 8)))))
+        (if (not (or (call w_fst_danger_word xa) (call w_fst_danger_word xb)))
+          (do
+            (call w_st64 (add op p) xa)
+            (call w_st64 (add op (add p (sub len (const u64 8)))) xb)
+            (call w_st8 (add op (add p len)) (const u32 34))
+            (return (add p (add len (const u64 1)))))
+          (do
+            (let ia (const u64 0))
+            (while (lt ia len)
+              (do
+                (let ca (band (call w_rl base (add off ia)) (const u64 255)))
+                (if (or (lt ca (const u64 32))
+                        (or (eq ca (const u64 34)) (eq ca (const u64 92))))
+                  (do (set p (call w_fst_esc_byte op p (cast wrap u32 ca))))
+                  (do
+                    (call w_st8 (add op p) (cast wrap u32 ca))
+                    (set p (add p (const u64 1)))))
+                (set ia (add ia (const u64 1)))))
+            (call w_st8 (add op p) (const u32 34))
+            (return (add p (const u64 1))))))
+      (do))
     (let i (const u64 0))
+    (while (and (le (add i (const u64 8)) len)
+                (le (add off (add i (const u64 8))) arenalen))
+      (do
+        (let x (call w_rl base (add off i)))
+        (if (not (call w_fst_danger_word x))
+          (do
+            (call w_st64 (add op p) x)
+            (set p (add p (const u64 8)))
+            (set i (add i (const u64 8))))
+          (do
+            (let j (const u64 0))
+            (while (lt j (const u64 8))
+              (do
+                (let c (band (shr x (shl j (const u64 3))) (const u64 255)))
+                (if (or (lt c (const u64 32))
+                        (or (eq c (const u64 34)) (eq c (const u64 92))))
+                  (do (set p (call w_fst_esc_byte op p (cast wrap u32 c))))
+                  (do
+                    (call w_st8 (add op p) (cast wrap u32 c))
+                    (set p (add p (const u64 1)))))
+                (set j (add j (const u64 1)))))
+            (set i (add i (const u64 8)))))))
     (while (lt i len)
       (do
-        (if (and (le (add i (const u64 8)) len)
-                 (le (add off (add i (const u64 8))) arenalen))
+        (let cb (band (call w_rl base (add off i)) (const u64 255)))
+        (if (or (lt cb (const u64 32))
+                (or (eq cb (const u64 34)) (eq cb (const u64 92))))
+          (do (set p (call w_fst_esc_byte op p (cast wrap u32 cb))))
           (do
-            (let x (call w_rl base (add off i)))
-            (if (not (call w_fst_danger_word x))
-              (do
-                (call w_st64 (add op p) x)
-                (set p (add p (const u64 8)))
-                (set i (add i (const u64 8))))
-              (do
-                (let j (const u64 0))
-                (while (lt j (const u64 8))
-                  (do
-                    (let c (band (shr x (shl j (const u64 3))) (const u64 255)))
-                    (if (or (lt c (const u64 32))
-                            (or (eq c (const u64 34)) (eq c (const u64 92))))
-                      (do (set p (call w_fst_esc_byte op p (cast wrap u32 c))))
-                      (do
-                        (call w_st8 (add op p) (cast wrap u32 c))
-                        (set p (add p (const u64 1)))))
-                    (set j (add j (const u64 1)))))
-                (set i (add i (const u64 8))))))
-          (do
-            (let cb (band (call w_rl base (add off i)) (const u64 255)))
-            (if (or (lt cb (const u64 32))
-                    (or (eq cb (const u64 34)) (eq cb (const u64 92))))
-              (do (set p (call w_fst_esc_byte op p (cast wrap u32 cb))))
-              (do
-                (call w_st8 (add op p) (cast wrap u32 cb))
-                (set p (add p (const u64 1)))))
-            (set i (add i (const u64 1)))))))
+            (call w_st8 (add op p) (cast wrap u32 cb))
+            (set p (add p (const u64 1)))))
+        (set i (add i (const u64 1)))))
     (call w_st8 (add op p) (const u32 34))
     (return (add p (const u64 1))))
 
