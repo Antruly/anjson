@@ -105,6 +105,7 @@
 
   (fn m_alloc_node
     (private)
+    (inline)
     (params (doc u64) (kind u32)) (ret u64) (effects alloc)
     (let free (call m_rl doc (const u64 16)))
     (let end (call m_rl doc (const u64 24)))

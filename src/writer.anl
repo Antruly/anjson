@@ -3821,7 +3821,7 @@
     (call w_st64 (add baddr (const u64 224)) (const u64 18446744073709551615))
     (call w_st32_raw (add baddr (const u64 48)) (const u32 0))
     (let h (cast wrap i64 baddr))
-    (let alen (call w_rl dd (const u64 56)))
+        (let alen (call w_rl dd (const u64 56)))
     (let ah (cast wrap i64 (call w_rl dd (const u64 40))))
     (let astr (if (gt ah (const i64 0))
                   (bytes.as_string ah (const u64 0) alen)
@@ -3841,6 +3841,7 @@
     (let nxt (const u64 0))
     (let fcount (const u64 0))
     (let isobj (const bool false))
+    (let fpack (const u64 0))
     (let child (const u64 0))
     (let bits (const u64 0))
     (let soff (const u64 0))
@@ -3919,19 +3920,16 @@
                 (if (ge depth fmax)
                   (do (bytes.free bufh) (return (const i64 -1)))
                   (do))
-                (if (gt depth (const u64 0))
-                  (do
-                    (set fp (add fbase (shl (sub depth (const u64 1)) (const u64 5))))
-                    (call w_st64 fp parent)
-                    (call w_st64 (add fp (const u64 8)) nxt)
-                    (call w_st64 (add fp (const u64 16)) fcount)
-                    (call w_st64 (add fp (const u64 24))
-                          (if isobj (const u64 1) (const u64 0))))
-                  (do))
                 (if (eq kind (const u64 8))
                   (do (call w_st8 (add op pos) (const u32 123)))
                   (do (call w_st8 (add op pos) (const u32 91))))
                 (set pos (add pos (const u64 1)))
+                (set fp (add fbase (shl depth (const u64 4))))
+                (call w_st64 fp cur)
+                (call w_st64 (add fp (const u64 8))
+                      (if (eq kind (const u64 8))
+                        (bor (const u64 9223372036854775809) (shl cnt (const u64 32)))
+                        (bor (const u64 1) (shl cnt (const u64 32)))))
                 (set depth (add depth (const u64 1)))
                 (if pretty
                   (do (set pos (call w_fst_indent op pos depth)))
@@ -3941,10 +3939,6 @@
                   (do
                     (set pos (call w_fst_mut_key op pos astr child pretty alen)))
                   (do))
-                (set parent cur)
-                (set nxt (const u64 1))
-                (set fcount cnt)
-                (set isobj (eq kind (const u64 8)))
                 (set cur child)
                 (continue))))
           (do))
@@ -3960,6 +3954,12 @@
                 (set going (const bool false))
                 (continue))
               (do))
+            (set fp (add fbase (shl (sub depth (const u64 1)) (const u64 4))))
+            (set parent (call w_rl fp (const u64 0)))
+            (set fpack (call w_rl fp (const u64 8)))
+            (set nxt (band fpack (const u64 4294967295)))
+            (set fcount (band (shr fpack (const u64 32)) (const u64 2147483647)))
+            (set isobj (ne (band fpack (const u64 9223372036854775808)) (const u64 0)))
             (if (lt nxt fcount)
               (do
                 (call w_st8 (add op pos) (const u32 44))
@@ -3967,8 +3967,8 @@
                 (if pretty
                   (do (set pos (call w_fst_indent op pos depth)))
                   (do))
+                (call w_st64 (add fp (const u64 8)) (add fpack (const u64 1)))
                 (set child (call w_mut_child parent nxt))
-                (set nxt (add nxt (const u64 1)))
                 (if isobj
                   (do
                     (set pos (call w_fst_mut_key op pos astr child
@@ -3984,17 +3984,7 @@
                 (if isobj
                   (do (call w_st8 (add op pos) (const u32 125)))
                   (do (call w_st8 (add op pos) (const u32 93))))
-                (set pos (add pos (const u64 1)))
-                (if (eq depth (const u64 0))
-                  (do
-                    (set active (const bool false))
-                    (set going (const bool false)))
-                  (do
-                    (set fp (add fbase (shl (sub depth (const u64 1)) (const u64 5))))
-                    (set parent (call w_rl fp (const u64 0)))
-                    (set nxt (call w_rl fp (const u64 8)))
-                    (set fcount (call w_rl fp (const u64 16)))
-                    (set isobj (ne (call w_rl fp (const u64 24)) (const u64 0)))))))))))
+                (set pos (add pos (const u64 1)))))))))
     (bytes.free bufh)
     (return (cast wrap i64 pos)))
 
