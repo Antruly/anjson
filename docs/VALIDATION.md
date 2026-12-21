@@ -669,8 +669,9 @@ floor 32.3-37.4 ns) vs the 45.9 ns target; 5MB default peak RSS was 12068 KB vs
 yyjson-default 11700 KB (insitu 12140 vs 11860 KB; pool 12164 vs 12080 KB;
 recorded as unmet with run variance in §11).
 
-Correctness after the final changes (`7a3fdf8`): `make check build lib
-builder-test capi-test read-modes-test yyjson-compat-test` passed
+Correctness after the final changes (`7a3fdf8`): full `TMPDIR=/tmp make
+test` passed (exit 0) and `make check build lib builder-test capi-test
+read-modes-test yyjson-compat-test` passed
 (`capi_smoke 92`, `capi_c_smoke 82`, `builder_smoke 789`,
 `builder_c_smoke 64`, `json_read_modes_smoke 1008`, `read_modes_c_smoke
 3379`, `yyjson_compat_c_smoke 487`/33 symbols); `json_smoke.py`,

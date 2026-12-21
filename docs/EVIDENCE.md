@@ -780,10 +780,12 @@ range). In the 3x15 harness, 34k free medians are 64.4 ns native / 70.2 ns insit
 
 ### 12.3 Validation summary for this round
 
-- `make check build lib builder-test capi-test read-modes-test yyjson-compat-test`
-  passed: `capi_smoke 92`, `capi_c_smoke 82`, `builder_smoke 789`,
-  `builder_c_smoke 64`, `json_read_modes_smoke 1008`, `read_modes_c_smoke
-  3379`, `yyjson_compat_c_smoke 487`, 33 exported compat symbols.
+- Full `TMPDIR=/tmp make test` passed (exit 0: check/build, parity 113
+  cases, smoke, capi-test, builder-test, read-modes-test) and
+  `make yyjson-compat-test` passed: `capi_smoke 92`, `capi_c_smoke 82`,
+  `builder_smoke 789`, `builder_c_smoke 64`, `json_read_modes_smoke 1008`,
+  `read_modes_c_smoke 3379`, `yyjson_compat_c_smoke 487`, 33 exported compat
+  symbols.
 - `json_smoke.py`, `json_corpus.py` (43 cases), `json_query_smoke.py`,
   `json_writer_smoke.py`, `json_unescape_smoke.py`, `json_pointer_smoke.py`
   passed; `fuzz_json_capi.py` 2000 normal cases seed 20261221 and 200-case
