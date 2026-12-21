@@ -74,6 +74,7 @@
 
   (fn raw_copy_u8
     (private)
+    (inline)
     (params (src u64) (dst u64) (n u64)) (ret bool) (effects alloc) (safety unsafe)
     (let i (const u64 0))
     (while (le (add i (const u64 8)) n) (do
@@ -260,7 +261,6 @@
     (doc "read an unsigned 64-bit integer at a path, returning fallback on missing/mismatch")
     (params (id i64) (path (rawptr u8)) (path_len u64) (fallback u64))
     (ret u64) (effects alloc) (safety unsafe) (export c)
-    (if (le id (const i64 0)) (do (return fallback)) (do))
     (if (and (ptr.is_null path) (gt path_len (const u64 0)))
       (do (return fallback)) (do))
     (if (gt path_len (const u64 281474976710656))
@@ -268,7 +268,6 @@
     (let base (call carrier_addr id))
     (if (eq base (const u64 0)) (do (return fallback)) (do))
     (let data (call raw_ld_u64 (add base (const u64 16))))
-    (if (eq data (const u64 0)) (do (return fallback)) (do))
     (let node (call resolve_data_cached_p data (ptr.to_u64 path) path_len
                    (add base (const u64 32))))
     (if (lt node (const i64 0)) (do (return fallback)) (do))
@@ -282,7 +281,6 @@
     (doc "read a signed 64-bit integer at a path, returning fallback on missing/mismatch")
     (params (id i64) (path (rawptr u8)) (path_len u64) (fallback i64))
     (ret i64) (effects alloc) (safety unsafe) (export c)
-    (if (le id (const i64 0)) (do (return fallback)) (do))
     (if (and (ptr.is_null path) (gt path_len (const u64 0)))
       (do (return fallback)) (do))
     (if (gt path_len (const u64 281474976710656))
@@ -290,7 +288,6 @@
     (let base (call carrier_addr id))
     (if (eq base (const u64 0)) (do (return fallback)) (do))
     (let data (call raw_ld_u64 (add base (const u64 16))))
-    (if (eq data (const u64 0)) (do (return fallback)) (do))
     (let node (call resolve_data_cached_p data (ptr.to_u64 path) path_len
                    (add base (const u64 32))))
     (if (lt node (const i64 0)) (do (return fallback)) (do))
@@ -308,7 +305,6 @@
     (doc "read a double at a path, returning fallback on missing/mismatch")
     (params (id i64) (path (rawptr u8)) (path_len u64) (fallback f64))
     (ret f64) (effects alloc) (safety unsafe) (export c)
-    (if (le id (const i64 0)) (do (return fallback)) (do))
     (if (and (ptr.is_null path) (gt path_len (const u64 0)))
       (do (return fallback)) (do))
     (if (gt path_len (const u64 281474976710656))
@@ -316,7 +312,6 @@
     (let base (call carrier_addr id))
     (if (eq base (const u64 0)) (do (return fallback)) (do))
     (let data (call raw_ld_u64 (add base (const u64 16))))
-    (if (eq data (const u64 0)) (do (return fallback)) (do))
     (let node (call resolve_data_cached_p data (ptr.to_u64 path) path_len
                    (add base (const u64 32))))
     (if (lt node (const i64 0)) (do (return fallback)) (do))
@@ -345,7 +340,6 @@
     (doc "read a boolean at a path, returning fallback on missing/mismatch")
     (params (id i64) (path (rawptr u8)) (path_len u64) (fallback bool))
     (ret bool) (effects alloc) (safety unsafe) (export c)
-    (if (le id (const i64 0)) (do (return fallback)) (do))
     (if (and (ptr.is_null path) (gt path_len (const u64 0)))
       (do (return fallback)) (do))
     (if (gt path_len (const u64 281474976710656))
@@ -353,7 +347,6 @@
     (let base (call carrier_addr id))
     (if (eq base (const u64 0)) (do (return fallback)) (do))
     (let data (call raw_ld_u64 (add base (const u64 16))))
-    (if (eq data (const u64 0)) (do (return fallback)) (do))
     (let node (call resolve_data_cached_p data (ptr.to_u64 path) path_len
                    (add base (const u64 32))))
     (if (lt node (const i64 0)) (do (return fallback)) (do))
@@ -376,14 +369,10 @@
       (do (return (const i64 -1))) (do))
     (if (gt path_len (const u64 281474976710656))
       (do (return (const i64 -1))) (do))
-    (if (le id (const i64 0))
-      (do (return (const i64 -1))) (do))
     (let base (call carrier_addr id))
     (if (eq base (const u64 0))
       (do (return (const i64 -1))) (do))
     (let data (call raw_ld_u64 (add base (const u64 16))))
-    (if (eq data (const u64 0))
-      (do (return (const i64 -1))) (do))
     (let node (call resolve_data_cached_p data (ptr.to_u64 path) path_len
                      (add base (const u64 32))))
     (if (lt node (const i64 0))
