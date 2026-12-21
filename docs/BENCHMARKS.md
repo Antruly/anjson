@@ -112,11 +112,58 @@ stringify, peak RSS, checksums and raw round samples. Full results, query
 paths, copy/INSITU/allocator semantics and limitations are in
 [`docs/VALIDATION.md`](VALIDATION.md).
 
+### Latest recorded round (3 alternating passes x 5 rounds, host load ~6.1-6.6)
+
+Median ratios from the latest `build/bench_corpora.json` run (lower is faster;
+a ratio is configuration / yyjson-native for the same corpus; parse is the
+parse-includes-input-copy column excluding free, parse+free includes free,
+query excludes parse/free, and the access total is parse+query+free; anjson C
+API parse includes its input copy, AnLang direct is zero-copy):
+
+| Corpus | C API parse native / -flto | C API parse+free native / -flto | C API query native / -flto | C API parse+query+free native / -flto |
+| --- | ---: | ---: | ---: | ---: |
+| twitter | 0.756x / 0.768x | 0.712x / 0.719x | 0.522x / 0.549x | 0.716x / 0.747x |
+| citm | 0.617x / 0.684x | 0.582x / 0.640x | 0.581x / 0.707x | 0.573x / 0.650x |
+| canada | 0.676x / 0.750x | 0.676x / 0.751x | 0.244x / 0.256x | 0.680x / 0.723x |
+| 34k | 0.728x / 0.848x | 0.730x / 0.849x | 0.518x / 0.518x | 0.730x / 0.870x |
+| 5m | 0.452x / 0.457x | 0.452x / 0.457x | 0.363x / 0.316x | 0.445x / 0.446x |
+
+Fairness configuration ratios from the same run (parse+free / yyjson-native
+parse+free; yyjson INSITU and pool columns use their included copy/free
+totals):
+
+| Corpus | anjson C API native parse+free | AnLang direct parse+free | yyjson -flto parse+free | yyjson INSITU total | yyjson pool total |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| twitter | 0.712x | 0.701x | 0.990x | 0.474x | 0.457x |
+| citm | 0.582x | 0.553x | 0.909x | 0.471x | 0.468x |
+| canada | 0.676x | 0.610x | 0.901x | 1.008x | 0.988x |
+| 34k | 0.730x | 0.688x | 0.860x | 1.020x | 1.028x |
+| 5m | 0.452x | 0.437x | 0.988x | 0.980x | 0.999x |
+
+On the three real-world standard corpora the C API parse ratio is 0.756x /
+0.617x / 0.676x of yyjson native (twitter/citm/canada) and parse+free is
+0.712x / 0.582x / 0.676x. Against yyjson -flto the parse ratio is 0.768x /
+0.684x / 0.750x; the 34KB fixture is 0.848x parse (0.849x parse+free), the
+only standard-corpus C API parse ratio above 0.769x and still about 15% ahead.
+The 5MB parse ratios are 0.452x / 0.457x. Query ratios are 0.522x / 0.581x /
+0.244x vs yyjson native (0.549x / 0.707x / 0.256x vs -flto) and the
+parse+query+free totals are 0.716x / 0.573x / 0.680x vs native. Every
+standard-corpus C API parse and query ratio vs yyjson native is <=0.769x.
+Root and query checksums are identical across configurations, and peak RSS is
+recorded in the same run (C API native 3544 / 5792 / 8676 / 1968 / 12552 KB,
+yyjson default 3664 / 6280 / 8832 / 2252 / 12172 KB for
+twitter/citm/canada/34k/5m). See VALIDATION.md for per-corpus parse/free/query/
+stringify tables, RSS, pool buffer sizes, checksums, raw round samples and run
+load averages (`[6.13, 6.17, 6.27]` to `[6.61, 6.27, 6.30]`; the host has
+background load, so small ratios are noisy).
+
+### Previous recorded round (kept for traceability; host load `[5.22, 5.56, 5.69]` to `[6.2, 5.73, 5.74]`)
+
 Headline median ratios vs yyjson native (`clang -O3 -march=native`) from the
-recorded run (lower is faster; a ratio is configuration / yyjson-native for the
-same corpus; parse ratios use parse+free, totals include free and INSITU copy
-where applicable; anjson C API parse includes its input copy, AnLang direct is
-zero-copy):
+earlier recorded run (lower is faster; a ratio is configuration /
+yyjson-native for the same corpus; parse ratios use parse+free, totals include
+free and INSITU copy where applicable; anjson C API parse includes its input
+copy, AnLang direct is zero-copy):
 
 | Corpus | anjson C API native parse+free | AnLang direct parse+free | yyjson -flto parse+free | yyjson INSITU total | yyjson pool total |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -126,8 +173,9 @@ zero-copy):
 | 34k | 0.748x | 0.686x | 0.824x | 0.977x | 0.987x |
 | 5m | 0.450x | 0.417x | 0.978x | 0.989x | 0.994x |
 
-Query (random access) ratios over 12 queries per parse, from the same run (the
-query column excludes parse/free; the total column includes parse+query+free):
+Query (random access) ratios over 12 queries per parse, from the same earlier
+run (the query column excludes parse/free; the total column includes
+parse+query+free):
 
 | Corpus | C API query / yyjson native | C API total query+parse+free / native | query / yyjson -flto | total / yyjson -flto |
 | --- | ---: | ---: | ---: | ---: |
@@ -137,7 +185,13 @@ query column excludes parse/free; the total column includes parse+query+free):
 | 34k | 0.428x | 0.750x | 0.445x | 0.884x |
 | 5m | 0.395x | 0.442x | 0.372x | 0.455x |
 
-On the three real-world standard corpora the C API parse+free is 0.768x / 0.615x / 0.684x of yyjson native (twitter/citm/canada, all at or below the 0.769x target). Against yyjson -flto the C API parse+free is 0.790x / 0.683x / 0.732x (twitter is slightly above 0.769x). Query ratios are 0.641x / 0.675x / 0.254x on twitter/citm/canada; the twitter access-mode parse+query+free total is 0.775x, marginally above 0.769x in this run. The 34KB/5MB fixture parse+free ratios are 0.748x / 0.450x (the 34KB -flto ratio is 0.908x). See VALIDATION.md for per-corpus parse/free/query/stringify tables, RSS, pool buffer sizes, checksums and run load averages (`[5.22, 5.56, 5.69]` to `[6.2, 5.73, 5.74]`; the host has background load, so small ratios are noisy).
+On the three real-world standard corpora the C API parse+free was 0.768x /
+0.615x / 0.684x of yyjson native (twitter/citm/canada). Against yyjson -flto
+the C API parse+free was 0.790x / 0.683x / 0.732x (twitter was slightly above
+0.769x). Query ratios were 0.641x / 0.675x / 0.254x on twitter/citm/canada;
+the twitter access-mode parse+query+free total was 0.775x, marginally above
+0.769x in that run. The 34KB/5MB fixture parse+free ratios were 0.748x /
+0.450x (the 34KB -flto ratio was 0.908x).
 
 ## Dense-parser third round (34KB target status)
 

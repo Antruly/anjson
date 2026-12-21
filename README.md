@@ -311,13 +311,22 @@ citm_catalog.json and canada.json alongside the 34KB/5MB fixtures, with
 parse/free split timings, random access, stringify, peak RSS and a fairness
 matrix (anjson C API baseline/native, AnLang direct, yyjson native/LTO/INSITU/
 pool). Its full results and limitations are in
-[`docs/VALIDATION.md`](docs/VALIDATION.md). In the recorded run the C API
-parse+free median is 0.768x / 0.615x / 0.684x of yyjson native on
-twitter/citm/canada (0.790x / 0.683x / 0.732x vs yyjson -flto) and the C API
-query is 0.641x / 0.675x / 0.254x of yyjson native; the 34KB/5MB parse+free
-ratios are 0.748x / 0.450x. twitter access-mode parse+query+free is 0.775x vs
-yyjson native (marginally above 0.769x under host load) and 34KB -flto is
-0.908x; see VALIDATION.md for the full table and caveats.
+[`docs/VALIDATION.md`](docs/VALIDATION.md). Latest recorded run (3 passes x 5
+rounds, host load ~6.1-6.6), median ratios vs yyjson native / LTO:
+
+| Corpus | C API parse native / LTO | C API query native / LTO | C API parse+query+free native |
+| --- | ---: | ---: | ---: |
+| twitter | 0.756x / 0.768x | 0.522x / 0.549x | 0.716x |
+| citm | 0.617x / 0.684x | 0.581x / 0.707x | 0.573x |
+| canada | 0.676x / 0.750x | 0.244x / 0.256x | 0.680x |
+| 34k | 0.728x / 0.848x | 0.518x / 0.518x | 0.730x |
+| 5m | 0.452x / 0.457x | 0.363x / 0.316x | 0.445x |
+
+Every standard-corpus C API parse and query ratio vs yyjson native is
+<=0.769x (parse+free is slightly lower still). Against yyjson -flto the only
+parse ratio above 0.769x is the 34KB fixture at 0.848x (still about 15%
+ahead); 5MB is 0.452x. See VALIDATION.md for parse+free, AnLang direct,
+INSITU/pool, RSS, checksums and caveats.
 
 ## Status
 

@@ -19,6 +19,16 @@ Entries are generated from conventional commit subjects.
 - Optimize the standard-corpus C API path: resolve pointer paths directly on
   the raw DOM arena, cache query prefixes per document, remove the old
   segment-table cache from the hot path, and trim object key scans.
+- Streamline pointer path resolution and inline the per-document query
+  carrier prefix cache on the C API path, trimming query latency.
+- Speed parser whitespace skipping, object-key scanning, digit parsing and
+  the 34KB token path; split open/close whitespace skipping and restore the
+  direct heap-shift path.
+- Record the latest standard-corpus 3x5 run: C API parse and query ratios are
+  <=0.769x of yyjson native on all five corpora (real-world parse
+  0.756x/0.617x/0.676x, query 0.522x/0.581x/0.244x); against yyjson -flto
+  the 34KB parse ratio is 0.848x, the only parse ratio above 0.769x (still
+  about 15% ahead).
 - Pack DOM node kind/key metadata and key-offset words into one 64-bit write,
   move parser context fields to handle cells to reduce spills, tighten SIMD
   number-window validation, and record array chunk-table candidates only for
