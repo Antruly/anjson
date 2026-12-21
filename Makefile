@@ -19,7 +19,7 @@ BENCH_ANL := tests/bench/json/bench.anl \
 
 .PHONY: all check build test parity smoke bench bench-cabi bench-corpora \
         bench-evidence json-testsuite-test fuzz-json lib capi-test builder-test \
-        doc-writer-test mutable-test yyjson-compat yyjson-compat-test \
+        doc-writer-test mutable-test mutable-diff-test yyjson-compat yyjson-compat-test \
         bench-yyjson-compat bench-json-builder fetch-corpora evidence-suites \
         clean
 
@@ -86,6 +86,17 @@ mutable-test: lib
 		echo "mutable-test: C compiler '$(CC)' not found; skipped C smoke"; \
 	fi
 
+mutable-diff-test: lib
+	@if [ -f "$(JSON_LIBS_DIR)/yyjson/src/yyjson.c" ]; then \
+		$(CC) -std=c11 -O2 -Wall -Wextra -Werror -Iinclude \
+			-I"$(JSON_LIBS_DIR)/yyjson/src" tests/mutable_diff_c_smoke.c \
+			"$(JSON_LIBS_DIR)/yyjson/src/yyjson.c" -L$(BUILD) -lanjson \
+			-Wl,-rpath,'$$ORIGIN' -lm -o $(BUILD)/mutable_diff_c_smoke && \
+		./$(BUILD)/mutable_diff_c_smoke; \
+	else \
+		echo "mutable-diff-test: yyjson source not found; skipped"; \
+	fi
+
 yyjson-compat: $(BUILD)/libanjson_yyjson.so
 
 $(BUILD)/libanjson_yyjson.so: compat/yyjson/src/compat.anl src/anjson.anl | prepare
@@ -95,7 +106,7 @@ yyjson-compat-test: yyjson-compat
 	python3 tests/yyjson_compat_smoke.py
 
 
-test: check build parity smoke capi-test builder-test doc-writer-test mutable-test
+test: check build parity smoke capi-test builder-test doc-writer-test mutable-test mutable-diff-test
 
 parity:
 	python3 tests/json_native_parity.py

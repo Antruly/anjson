@@ -60,6 +60,15 @@ cases = [
      b'{"a":42,"b":"hi","c":[true,null,1.5],"d":{"e":"x\\ny"}}'),
     (b"-0", 0, b"0"),
     (b"-0.0", 0, b"-0.0"),
+    (b"0.000", 0, b"0.0"),
+    (b"-0.00", 0, b"-0.0"),
+    (b"1.2300", 0, b"1.23"),
+    (b"18446744073709551616.0", 0, b"18446744073709552000.0"),
+    (b"-65.613616999999977", 0, b"-65.61361699999998"),
+    (b"0.000001", 0, b"0.000001"),
+    (b"0.0000001", 0, b"1e-7"),
+    (b'{"a\\u0062":1,"c\\/d":"\\u0041\\u001f\\ud83d\\ude00"}', 0,
+     b'{"ab":1,"c/d":"A\\u001F\xf0\x9f\x98\x80"}'),
     (b"1e1", 0, b"10.0"),
     (b"1e20", 0, b"100000000000000000000.0"),
     (b"1e21", 0, b"1e21"),
@@ -175,6 +184,25 @@ if yy_src and corr:
                 check(got == want, f"corpus parity {name} flags={flags}")
                 parity_checked += 1
             lib.anjson_free(d)
+        # Evidence-base representative corpora (9 real files if downloaded)
+        ev_dir = corr / "evidence"
+        if ev_dir.is_dir():
+            for p in sorted(ev_dir.iterdir()):
+                if not p.is_file() or p.suffix not in (".json", ".geojson"):
+                    continue
+                data = p.read_bytes()
+                d, keep, off = parse(data)
+                check(d > 0, f"parse evidence corpus {p.name}")
+                for flags in (0, 64, 2):
+                    got = write(d, flags)
+                    outp = tmp / "yy.out"
+                    r = subprocess.run([str(tool), str(p), str(outp), str(flags)],
+                                       capture_output=True)
+                    check(r.returncode == 0, f"yyjson control {p.name} flags={flags}")
+                    check(got == outp.read_bytes(),
+                          f"evidence corpus parity {p.name} flags={flags}")
+                    parity_checked += 1
+                lib.anjson_free(d)
         # JSONTestSuite y_ files: semantic parity and compact parity with yyjson
         suite = None
         env = os.environ.get("JSON_TEST_SUITE_DIR")
