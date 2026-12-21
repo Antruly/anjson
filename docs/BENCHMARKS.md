@@ -641,17 +641,21 @@ after-value comma lookahead, reaching +32.45% on the 34KB native dimension.
 
 ## Real third-party corpora read/query round
 
-The real-corpus optimization round on branch `perf/real-corpora-30` is recorded
+The real-corpora optimization round on branch `perf/real-corpora-30` is recorded
 in [`docs/EVIDENCE.md`](EVIDENCE.md) section 10, with raw artifacts
 `results/evidence_real_opt.json` and `results/evidence_real_opt.csv` (3 passes
-x 5 rounds, `--no-memory --no-write`, 12 representative real corpora).  Headline
-C API native medians vs yyjson native: 9/12 corpora meet all four read/query
-metrics at <=0.769x (twitter, citm, canada, npm_react, npm_typescript,
-npm_webpack, npm_cli_package_lock, geojson_geo_countries, gemoji_emoji).
-Remaining above-target rows: github_openapi query 1.032x; natural_earth_places
-parse/parse+free/parse+query+free 0.929/0.929/0.896x; vega_flights
-0.848/0.848/0.830x.  Key generic changes: lazy escaped-string decoding,
-deferred key hashing for large object maps, SWAR integer parsing and
-UTF-8/quote-cache fast paths.  LTO parse+free reference rows above 0.769x were
-canada 0.796, natural_earth_places 0.904 and vega_flights 1.018; all others were
-<=0.764.  Host load and all raw rounds are recorded in the JSON/CSV.
+x 15 rounds, `--no-memory --no-write`, 12 representative real corpora, 45 raw
+samples per configuration).  Headline C API native medians vs yyjson native:
+8/12 corpora meet all four read/query metrics at <=0.769x (twitter, canada,
+npm_react, npm_typescript, npm_webpack, npm_cli_package_lock,
+geojson_geo_countries, gemoji_emoji).  Remaining above-target rows: citm query
+0.771x; github_openapi query 0.820x (parse/pf/pqf 0.461/0.425/0.425x);
+natural_earth_places parse/pf/pqf 0.933/0.934/0.920x (query 0.066x);
+vega_flights parse/pf/pqf 0.950/0.949/0.873x (query 0.013x).  Key generic
+changes in this round: array index tables for arrays with >32 elements (span
+threshold 256) with direct O(1) 64-entry block addressing, fast-parser
+capacity-full fallback to the growing slow path, running node pointer, and
+compact f64 power-of-ten scaling / string copy.  LTO parse+free reference rows
+above 0.769x were natural_earth_places 1.019 and vega_flights 1.027; canada
+improved to 0.504 and all other ten are <=0.757.  Host load and all raw rounds
+are recorded in the JSON/CSV.

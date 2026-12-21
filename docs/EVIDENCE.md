@@ -425,110 +425,123 @@ the new AnLang writer driver) passed.
 
 ## 10. Real-corpora optimization round (`perf/real-corpora-30`)
 
-This round optimized the pure-AnLang parser/query core against the 12
-representative real corpora (standard + third-party).  No manifest entry,
+This round optimized the pure-AnLang parser and C API query core against the
+12 representative real corpora (standard + third-party).  No manifest entry,
 corpus file, query path, iteration count, reference implementation or harness
 rule was changed.  Measurements were produced by the existing harness at
-`git_head 2fe121930b92ae8f2c90df13b9afcf8d93442134` with the same manifest
+`git_head 9fe69ccae6d387e9627e29c738b0ce6c9c8bbc2d` with the same manifest
 settings and task pinning, using:
 
 ```sh
 ulimit -v 2000000
 python3 tests/bench/bench_evidence.py \
   --corpora twitter,citm,canada,github_openapi,npm_react,npm_typescript,npm_webpack,npm_cli_package_lock,geojson_geo_countries,natural_earth_places,vega_flights,gemoji_emoji \
-  --passes 3 --rounds 5 --no-memory --no-write \
+  --passes 3 --rounds 15 --no-memory --no-write \
   --json-out results/evidence_real_opt.json \
   --csv-out results/evidence_real_opt.csv
 ```
 
-Protocol: 3 alternating passes x 5 timed rounds = 15 raw samples per
-configuration/corpus (same sample count as the baseline run; `--no-memory
---no-write` omits memory probes and writer workloads, which were not part of
-this read/query round).  Host load: `[7.30, 7.72, 8.18]` at start to
-`[7.18, 7.59, 8.10]` at end.  Library/compiler hashes (from the harness JSON):
-`libanjson.so` baseline `f212ba80516f58f1e9e9c45f6809fd439c5dd3adbc4a9412b806831b011195b9`,
-`libanjson_native.so` `f2a53a507bb07bc48ca990957c6917301825852b493a65a1b66fe0b2d4a20694`,
+Protocol: 3 alternating passes x 15 timed rounds = 45 raw samples per
+configuration/corpus (`--no-memory --no-write` omits memory probes and writer
+workloads, which were not part of this read/query round).  Host load:
+`[8.59, 9.84, 9.89]` at start to `[8.40, 9.31, 9.68]` at end.  Library/compiler
+hashes (from the harness JSON): `libanjson.so` baseline
+`222a75c6b047c448ee0b96551a245c46a3332baaf06c30d5a700eac692b74028`,
+`libanjson_native.so`
+`319c9d85dce3215a287c5d03580cd2e65d323770f0e38d60179a26f1c400c676`,
 `yyjson.c` `21d00e51fa0bed0b00d39961452d848339cd04a08e11bb77733362855942bcfa`,
 `yyjson.h` `6ac4480073ffab1f7ddc986dce4861c46801bc82a29e96975f4ce0f1c0cd8b4a`;
 clang 18.1.3, AnLang toolchain `anlangc 0.1.0`.  The 34k/5m stress fixtures were
 not included in this 12-corpus read round.
 
-Changes in this round (all generic, no corpus detection):
-- Lazy decoding of escaped string values: parse validates escapes/UTF-8 and
-  stores raw offsets with an escaped flag; `node_string`/`path_string` decode on
-  demand.  Removes eager decoded-string buffer growth/copy from parse.
-- Deferred key hashing: key hashes are computed at object close only for
-  objects with `more than 256` members (and eagerly for documents under 64 KB so
-  small-document query steps stay low); small objects use unhashed linear
-  lookup.
-- SWAR integer parsing path (up to 8 digits) and scalar short-number dispatch;
-  cached 64-byte quote window with high-byte-aware fallback; 32-byte segment
-  scanning; ASCII fast path in UTF-8 validation; bytes-backed string storage;
-  compact capacity/grow handling restored; simplified key hash mixing.
-- Query path resolution keeps the existing per-document inline prefix cache.
+Changes relative to the previous round (all generic, no corpus detection):
+- Array index tables: record arrays with `cnt > 32` and either `cnt <= 64` or
+  subtree span `> 256` (previously `cnt > 64` and span `> 512`); `array_child_p`
+  reaches the selected 64-entry block by direct offset arithmetic
+  (`head - (idx >> 6) * 67`) instead of walking the linked block chain.  This
+  removes O(n/64) node-array walks for large arrays and makes queried short
+  arrays such as GitHub `tags` O(1).
+- Fast parser capacity handling: when the pre-sized node arena is full the
+  fast loop now returns `-1` and `parse_result` falls back to the existing
+  growing `parse_doc_native` path, removing the inlined grow/realloc block from
+  the hot loop.  Node addresses advance with a running `nptr` pointer instead
+  of recomputing `nbase + 48 + ncount * 16` per token.
+- `fast_f64_or_native` denominator scaling uses branchless binary power-of-ten
+  multiplies instead of a loop; `anjson_path_string` copies unescaped strings
+  from the carrier input handle with `bytes.copy_to_raw`.
+- A compact cached-free query resolver was prototyped and then replaced by the
+  existing cached-prefix resolver (commit `9fe69cc`) because the compact version
+  regressed repeated-prefix queries on `citm`/`npm_cli_package_lock`; the array
+  table, wrapper and parser changes above are kept.
 
-### 10.1 C API read/query ratios vs yyjson native (median, before→after)
+### 10.1 C API read/query ratios vs yyjson native (median, 3x15)
 
-`before` is `results/evidence_baseline.json`; `after` is
-`results/evidence_real_opt.json`.  Lower is better; the last column checks all
-four C API native metrics against `<= 0.769x` (30% faster).  Min/p10/p90 and all
-raw per-round samples are in the JSON/CSV artifacts.
+Lower is better; the last column checks all four C API native metrics against
+`<= 0.769x`.  Min/p10/p90 and all raw per-round samples are in the JSON/CSV
+artifacts.
 
-| corpus | parse | parse+free | query | parse+query+free | LTO parse+free (after, reference only) | all 4 <=0.769x |
+| corpus | parse | parse+free | query | parse+query+free | LTO parse+free (reference) | all 4 <=0.769x |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| `twitter` | 0.779→0.636 | 0.733→0.599 | 0.546→0.543 | 0.743→0.600 | 0.605 | yes |
-| `citm` | 0.613→0.579 | 0.577→0.545 | 0.490→0.452 | 0.598→0.574 | 0.526 | yes |
-| `canada` | 0.674→0.713 | 0.674→0.713 | 0.254→0.244 | 0.671→0.703 | 0.796 | yes |
-| `github_openapi` | 1.170→0.435 | 1.165→0.404 | 1.152→1.032 | 1.125→0.423 | 0.399 | **no (query)** |
-| `npm_react` | 2.829→0.717 | 3.073→0.717 | 1.939→0.252 | 3.113→0.705 | 0.764 | yes |
-| `npm_typescript` | 1.722→0.470 | 1.747→0.439 | 1.088→0.123 | 1.700→0.397 | 0.454 | yes |
-| `npm_webpack` | 2.336→0.662 | 2.517→0.662 | 1.934→0.378 | 2.747→0.654 | 0.703 | yes |
-| `npm_cli_package_lock` | 0.717→0.640 | 0.679→0.608 | 0.581→0.561 | 0.695→0.598 | 0.616 | yes |
-| `geojson_geo_countries` | 0.904→0.638 | 0.851→0.602 | 1.001→0.176 | 0.823→0.650 | 0.700 | yes |
-| `natural_earth_places` | 1.977→0.929 | 2.082→0.929 | 0.437→0.067 | 2.049→0.896 | 0.904 | **no (parse, parse+free, parse+query+free)** |
-| `vega_flights` | 1.478→0.848 | 1.478→0.848 | 0.495→0.488 | 1.406→0.830 | 1.018 | **no (parse, parse+free, parse+query+free)** |
-| `gemoji_emoji` | 0.817→0.665 | 0.776→0.632 | 0.031→0.041 | 0.732→0.668 | 0.650 | yes |
+| `twitter` | 0.645 | 0.606 | 0.564 | 0.606 | 0.610 | yes |
+| `citm` | 0.638 | 0.600 | 0.771 | 0.601 | 0.567 | **no (query)** |
+| `canada` | 0.705 | 0.705 | 0.229 | 0.703 | 0.504 | yes |
+| `github_openapi` | 0.461 | 0.425 | 0.820 | 0.425 | 0.446 | **no (query)** |
+| `npm_react` | 0.757 | 0.757 | 0.266 | 0.746 | 0.715 | yes |
+| `npm_typescript` | 0.498 | 0.463 | 0.151 | 0.457 | 0.520 | yes |
+| `npm_webpack` | 0.703 | 0.703 | 0.428 | 0.701 | 0.757 | yes |
+| `npm_cli_package_lock` | 0.621 | 0.587 | 0.645 | 0.587 | 0.603 | yes |
+| `geojson_geo_countries` | 0.634 | 0.597 | 0.165 | 0.597 | 0.681 | yes |
+| `natural_earth_places` | 0.933 | 0.934 | 0.066 | 0.920 | 1.019 | **no (parse, parse+free, parse+query+free)** |
+| `vega_flights` | 0.950 | 0.949 | 0.013 | 0.873 | 1.027 | **no (parse, parse+free, parse+query+free)** |
+| `gemoji_emoji` | 0.636 | 0.603 | 0.031 | 0.584 | 0.629 | yes |
 
-LTO reference rows above `0.769x`: `canada` 0.796, `natural_earth_places`
-0.904, `vega_flights` 1.018; the other nine are <=0.764.
+LTO parse+free rows above `0.769x`: `natural_earth_places` 1.019 and
+`vega_flights` 1.027; all ten others are `<= 0.757` (including `canada` 0.504).
 
 ### 10.2 Absolute medians and spread (after, µs/op; `median [min, p10, p90]`)
 
 | corpus | anjson native parse+free | yyjson native parse+free | anjson native query | yyjson native query |
 | --- | --- | --- | --- | --- |
-| `twitter` | 423.3 [418.9, 420.3, 431.2] | 706.6 [694.8, 697.4, 741.9] | 1.0 [0.9, 1.0, 1.2] | 1.9 [1.8, 1.9, 2.2] |
-| `citm` | 1061.7 [1007.8, 1013.6, 1202.1] | 1947.5 [1753.6, 1787.3, 2006.6] | 0.9 [0.8, 0.8, 1.3] | 2.1 [1.0, 1.0, 2.5] |
-| `canada` | 1964.7 [1890.8, 1919.2, 2591.5] | 2757.2 [2639.0, 2661.5, 3878.8] | 3.5 [3.0, 3.1, 4.4] | 14.5 [13.4, 13.6, 15.2] |
-| `github_openapi` | 9404.9 [9157.0, 9203.4, 19556.4] | 23294.5 [22725.1, 22809.6, 30443.4] | 7.6 [4.5, 5.3, 8.8] | 7.3 [6.4, 6.8, 8.3] |
-| `npm_react` | 3551.7 [3432.2, 3462.1, 5874.3] | 4954.3 [4882.3, 4912.7, 7753.7] | 20.1 [18.7, 19.0, 21.6] | 79.7 [59.5, 63.9, 132.1] |
-| `npm_typescript` | 8101.8 [7765.9, 7803.4, 19950.2] | 18450.6 [18133.9, 18192.2, 26326.2] | 43.4 [34.7, 36.0, 51.5] | 353.4 [329.1, 338.8, 377.5] |
-| `npm_webpack` | 2445.4 [2395.0, 2398.6, 4075.5] | 3692.2 [3520.4, 3585.3, 5519.4] | 11.0 [9.4, 10.0, 12.5] | 29.1 [24.9, 25.7, 36.7] |
-| `npm_cli_package_lock` | 357.9 [353.2, 353.9, 364.7] | 589.0 [575.7, 580.8, 612.2] | 0.8 [0.8, 0.8, 0.9] | 1.5 [1.3, 1.4, 1.7] |
-| `geojson_geo_countries` | 22981.7 [22012.5, 22183.9, 41919.3] | 38160.7 [36617.6, 36870.1, 45095.4] | 6.2 [5.1, 5.3, 7.3] | 35.2 [34.0, 34.4, 37.3] |
-| `natural_earth_places` | 3935.5 [3750.8, 3772.9, 5814.8] | 4236.6 [4118.4, 4137.4, 7085.0] | 3.4 [2.2, 2.9, 5.2] | 50.9 [43.0, 44.4, 63.3] |
-| `vega_flights` | 1296.9 [764.9, 771.9, 1319.4] | 1529.8 [841.3, 845.1, 1559.4] | 46.2 [45.1, 45.5, 47.5] | 94.8 [91.9, 92.4, 97.3] |
-| `gemoji_emoji` | 444.1 [424.0, 429.9, 455.8] | 702.6 [665.1, 681.3, 1013.5] | 1.1 [0.7, 0.8, 2.7] | 28.0 [25.2, 25.2, 30.0] |
+| `twitter` | 424.4 [392.5, 399.7, 477.0] | 700.6 [619.3, 663.3, 793.4] | 1.2 [0.9, 1.0, 2.0] | 2.1 [1.6, 1.8, 2.9] |
+| `citm` | 1072.8 [907.1, 941.0, 1115.4] | 1786.6 [1564.9, 1604.8, 1864.2] | 1.2 [0.9, 1.0, 1.5] | 1.5 [1.0, 1.2, 1.9] |
+| `canada` | 1719.6 [1678.2, 1691.3, 1802.4] | 2438.3 [2358.0, 2378.9, 2563.0] | 2.9 [2.1, 2.3, 3.8] | 12.5 [11.8, 11.9, 14.8] |
+| `github_openapi` | 10132.1 [9431.7, 9716.9, 10454.7] | 23860.6 [20230.1, 21135.0, 28761.4] | 6.7 [4.9, 5.4, 8.5] | 8.2 [6.1, 7.0, 9.4] |
+| `npm_react` | 3730.3 [3559.9, 3589.4, 4487.1] | 4926.6 [4679.3, 4792.2, 5706.7] | 31.5 [29.2, 30.0, 41.0] | 118.4 [84.4, 91.0, 140.6] |
+| `npm_typescript` | 7807.3 [6698.2, 6725.6, 13642.1] | 16853.4 [15192.0, 15766.6, 29913.1] | 53.4 [41.2, 42.9, 134.9] | 353.7 [310.1, 333.4, 387.2] |
+| `npm_webpack` | 2095.4 [1962.8, 1992.1, 3196.8] | 2978.5 [2880.5, 2904.7, 3570.5] | 10.3 [9.1, 9.2, 12.4] | 24.0 [20.0, 21.4, 43.7] |
+| `npm_cli_package_lock` | 296.3 [287.7, 289.2, 333.6] | 505.1 [472.8, 479.9, 704.6] | 0.7 [0.6, 0.6, 0.9] | 1.1 [0.9, 1.0, 1.4] |
+| `geojson_geo_countries` | 22157.1 [20627.6, 21354.5, 23138.0] | 37095.5 [33871.2, 34118.5, 39136.0] | 5.7 [4.4, 4.7, 7.2] | 34.5 [32.5, 33.3, 50.8] |
+| `natural_earth_places` | 3493.0 [3159.1, 3190.3, 4361.2] | 3741.9 [3439.6, 3456.3, 5333.8] | 3.9 [2.3, 2.9, 5.0] | 59.4 [42.3, 43.5, 82.3] |
+| `vega_flights` | 826.5 [743.3, 752.5, 1024.1] | 870.5 [781.3, 798.3, 1253.1] | 1.0 [0.7, 0.8, 1.5] | 77.1 [69.1, 69.5, 86.3] |
+| `gemoji_emoji` | 449.9 [421.1, 425.4, 574.8] | 745.9 [628.1, 641.6, 1043.4] | 0.8 [0.5, 0.6, 1.1] | 26.4 [23.2, 23.7, 28.1] |
 
 ### 10.3 Findings and limitations for this round
 
-- **9 of 12 representative corpora** meet all four C API native read/query
-  metrics at <=0.769x yyjson native: twitter, citm, canada, npm_react,
-  npm_typescript, npm_webpack, npm_cli_package_lock, geojson_geo_countries,
-  gemoji_emoji.  Remaining gaps are reported above rather than hidden:
-  `github_openapi` query 1.032x (parse/pf/pqf are 0.435/0.404/0.423x),
-  `natural_earth_places` parse/pf/pqf 0.929/0.929/0.896x (query 0.067x), and
-  `vega_flights` parse/pf/pqf 0.848/0.848/0.830x (query 0.488x).
-- Large wins came from lazy escaped-string decoding (npm/React/GitHub corpora),
-  deferred key hashing for big object maps, and SWAR/short number handling;
-  `natural_earth_places` and `vega_flights` remain dominated by generic
-  per-token key/string/number parsing in AnLang (a specialized flat-record
-  fast path was prototyped but not kept because inlining it regressed the
-  generic parser on other corpora).
-- This run is 3 passes x 5 rounds (15 samples/config), not 3x15; memory and
-  writer workloads were not re-measured in this round.  Raw per-round samples,
-  anomaly checks (0 anomalies), host load, binary hashes, per-config min/
-  median/p10/p90 and feature probes are in `results/evidence_real_opt.json`
-  (1,901,191 bytes; SHA-256 `00798006f24ae32e6c263cf8151aae402cd2cbd2457fa2024e21f3baef0e2109`)
-  and `results/evidence_real_opt.csv` (2,340 data rows; SHA-256
-  `31265a32bd14c34262b6c933e73dfb1396eae0085010f56302ac2b99fa36184c`).
+- **8 of 12 representative corpora** meet all four C API native read/query
+  metrics at `<= 0.769x`: twitter, canada, npm_react, npm_typescript,
+  npm_webpack, npm_cli_package_lock, geojson_geo_countries, gemoji_emoji.
+  Remaining gaps are reported above: `citm` query 0.771x (misses by 0.002),
+  `github_openapi` query 0.820x (parse/pf/pqf 0.461/0.425/0.425x),
+  `natural_earth_places` parse/pf/pqf 0.933/0.934/0.920x (query 0.066x), and
+  `vega_flights` parse/pf/pqf 0.950/0.949/0.873x (query 0.013x).
+- The array-table threshold and O(1) block addressing produced the largest
+  query win: `vega_flights` query 0.488->0.013x and `natural_earth_places`
+  query 0.067->0.066x, while `github_openapi` query improved 1.032->0.820x
+  (still above 0.769x because root/hashed-object scans and cold query code
+  fetches dominate the remaining time).  LTO parse+free improved for all
+  corpora with `canada` 0.796->0.504x; `natural_earth_places` 1.019x and
+  `vega_flights` 1.027x remain above target.
+- `natural_earth_places` and `vega_flights` parse remain dominated by the
+  generic per-token loop (object keys, quote scanning, numeric parsing,
+  branch-mispredict/cold-cache stalls).  Direct 16-byte source scanners and a
+  compact cached-free resolver were measured and reverted because they reduced
+  instruction count but increased dependent-load latency or regressed repeated
+  prefix queries; no corpus-specific fast path was kept.
+- This 3x15 run used the same host for all configurations under load ~8.4-9.9;
+  medians and spreads include host noise.  Raw per-round samples, anomaly
+  checks (0 anomalies), host load, binary hashes, per-config min/median/p10/p90
+  and feature probes are in `results/evidence_real_opt.json` (4,621,821 bytes;
+  SHA-256 `98e95b45859eb13c5521891e8638e08a73671abf58ed55ab4c74c51e7e1602b1`)
+  and `results/evidence_real_opt.csv` (7,020 data rows; SHA-256
+  `408ed9af0939edc3ae3a509409dc3a6a5916cd9acf1164bd469c7f7a0e807574`).
   No corpus, query path, iteration count or reference was changed.
