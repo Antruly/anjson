@@ -3,7 +3,7 @@
   (import "./anjson.anl"
     (only parse_result free_handle value_type validate minify_or
           resolve_data_cached_p dom_data_addr fast_f64_or_native node_string build_dom_tables
-          raw_string_view parse_doc_inplace parse_doc_strict_fast free_raw_vec
+          raw_string_view parse_doc_inplace parse_doc_strict_v2 free_raw_vec
           build_raw_array_tables))
   (import "./builder.anl"
     (only builder_new builder_free builder_reset builder_reserve
@@ -972,7 +972,7 @@
     (let s (call raw_string_view baddr len))
     (let hdr (add baddr domoff))
     (let node0 (add hdr (const u64 48)))
-    (let r (call parse_doc_strict_fast s baddr node0 ncap (const i64 0)))
+    (let r (call parse_doc_strict_v2 s baddr node0 ncap (const i64 0)))
     (if (lt r (const i64 0))
       (do (vec.free_u32 blob) (return (const i64 0)))
       (do))
@@ -1071,7 +1071,7 @@
     (let pflags (band flags (const u32 4294967294)))
     (let r (const i64 0))
     (if (eq pflags (const u32 0))
-      (do (set r (call parse_doc_strict_fast s inaddr node0 ncap domh)))
+      (do (set r (call parse_doc_strict_v2 s inaddr node0 ncap domh)))
       (do (set r (call parse_doc_inplace s inaddr node0 ncap domh flags))))
     (if (eq r (const i64 -9223372036854775807))
       (do
@@ -1173,7 +1173,7 @@
     (let pflags (band flags (const u32 4294967294)))
     (let r (const i64 0))
     (if (eq pflags (const u32 0))
-      (do (set r (call parse_doc_strict_fast s inaddr node0 ncap (const i64 0))))
+      (do (set r (call parse_doc_strict_v2 s inaddr node0 ncap (const i64 0))))
       (do (set r (call parse_doc_inplace s inaddr node0 ncap (const i64 0) flags))))
     (if (eq r (const i64 -9223372036854775807))
       (do (call set_parse_err errp (const i64 -2) (const u64 0))
