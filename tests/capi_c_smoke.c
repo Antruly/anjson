@@ -749,6 +749,36 @@ int main(void) {
               "long string copy");
         free(lbuf);
         anjson_free(lsd);
+        /* key and string longer than the 16-bit packed length sentinel */
+        size_t lklen = 66000, lvlen = 66000;
+        char *lj = (char *)malloc(2 * lklen + 32);
+        char *lk = (char *)malloc(lklen + 1);
+        CHECK(lj != NULL && lk != NULL, "long key buffers");
+        memset(lk, 'K', lklen); lk[lklen] = 0;
+        size_t lp = 0;
+        lj[lp++] = '{'; lj[lp++] = '"';
+        memset(lj + lp, 'K', lklen); lp += lklen;
+        lj[lp++] = '"'; lj[lp++] = ':'; lj[lp++] = '"';
+        memset(lj + lp, 'V', lvlen); lp += lvlen;
+        lj[lp++] = '"'; lj[lp++] = '}'; lj[lp] = 0;
+        int64_t lkd = anjson_parse((const uint8_t *)lj, lp, NULL);
+        anjson_val lkr = anjson_doc_root(lkd);
+        anjson_val lkv = anjson_obj_getn(lkr, (const uint8_t *)lk, lklen);
+        CHECK(lkv != NULL && anjson_str_len(lkv) == (int64_t)lvlen,
+              "long key lookup and long string len");
+        sp = anjson_str_data(lkv, &sn);
+        CHECK(sp != NULL && sn == lvlen && sp[0] == 'V' && sp[lvlen - 1] == 'V',
+              "long string data > 65534");
+        anjson_obj_iter lkit;
+        CHECK(anjson_obj_iter_init(lkr, &lkit) == true, "long key iter init");
+        anjson_kv lkkv;
+        CHECK(anjson_obj_iter_next_kv(&lkit, &lkkv) == 1 &&
+                  lkkv.key_len == lklen && lkkv.key[0] == 'K' &&
+                  lkkv.key[lklen - 1] == 'K',
+              "long key iteration");
+        anjson_free(lkd);
+        free(lj);
+        free(lk);
 
         /* fast-parser small ASCII doc */
         const char *fj = "{\"a\":\"x\\ny\",\"b\":[\"z\",1],\"c\":{\"d\":true}}";
