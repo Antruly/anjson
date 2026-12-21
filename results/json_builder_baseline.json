@@ -1,0 +1,650 @@
+{
+  "method": {
+    "pinned_cpu": "0",
+    "passes": 3,
+    "rounds_per_pass": 5,
+    "iters_per_round": 2000,
+    "warm_iterations": 200,
+    "order": "alternating driver order per pass",
+    "c_flags": "clang -std=c11 -O3 -march=native",
+    "anjson_workload": "parse dataset once; extract 50 item records via anjson C API; per request reset+rebuild exact libuvcpp build_json shape",
+    "yyjson_workload": "yyjson 0.13.0 parse once; extract 50 item records; per request yyjson_mut_doc_new + yyjson_mut_* + yyjson_mut_write (default allocator)",
+    "load_avg_start": [
+      7.43,
+      6.84,
+      6.26
+    ],
+    "load_avg_end": [
+      7.67,
+      6.92,
+      6.29
+    ]
+  },
+  "dataset": {
+    "bytes": 12482,
+    "sha256": "210c0a3cfc79337861239410dcc5fece53264f068e8dafa88e6b9029edd87559",
+    "items": 50
+  },
+  "pairs": {
+    "50,1": {
+      "count": 50,
+      "m": 1,
+      "bytes": 8357,
+      "sha256": "2adb97803c59cb89fdea3688407cd02cbb00d0a350cd93045956c80709b93a61",
+      "fnv1a64": "fa19ef0783596c58",
+      "output_identical": true,
+      "results": {
+        "anjson": {
+          "min_ns_per_op": 6657.613,
+          "median_ns_per_op": 7557.522,
+          "n_samples": 15,
+          "rounds_ns_per_op": [
+            13691.1635,
+            14233.5975,
+            15350.706,
+            15073.1215,
+            14932.8105,
+            6657.613,
+            6670.5885,
+            6665.076,
+            6785.013,
+            7226.255,
+            7590.261,
+            7862.7625,
+            7557.522,
+            6915.5875,
+            7304.9655
+          ],
+          "final_bytes": 8357,
+          "final_fnv1a64": "fa19ef0783596c58"
+        },
+        "yyjson": {
+          "min_ns_per_op": 9882.066,
+          "median_ns_per_op": 18338.426,
+          "n_samples": 15,
+          "rounds_ns_per_op": [
+            18285.456,
+            18338.426,
+            18759.97,
+            18496.6525,
+            18721.27,
+            18393.6535,
+            18617.2865,
+            18902.173,
+            18660.1265,
+            10768.2415,
+            9882.066,
+            10002.834,
+            9997.492,
+            10338.5095,
+            10150.7765
+          ],
+          "final_bytes": 8357,
+          "final_fnv1a64": "fa19ef0783596c58"
+        }
+      },
+      "ratios": {
+        "anjson_over_yyjson_min": 0.6737065913140026,
+        "anjson_over_yyjson_median": 0.41211399495245665
+      }
+    },
+    "1,3": {
+      "count": 1,
+      "m": 3,
+      "bytes": 203,
+      "sha256": "051600c96f940261be9968907768f7204a8cb4c295a78ca5a5018c3103a9d49a",
+      "fnv1a64": "93d82d0819df39e3",
+      "output_identical": true,
+      "results": {
+        "anjson": {
+          "min_ns_per_op": 173.629,
+          "median_ns_per_op": 395.01,
+          "n_samples": 15,
+          "rounds_ns_per_op": [
+            174.956,
+            179.26,
+            174.799,
+            180.1025,
+            173.629,
+            399.549,
+            402.9035,
+            396.5365,
+            475.437,
+            396.776,
+            393.9455,
+            399.0805,
+            405.2585,
+            393.974,
+            395.01
+          ],
+          "final_bytes": 203,
+          "final_fnv1a64": "93d82d0819df39e3"
+        },
+        "yyjson": {
+          "min_ns_per_op": 299.2865,
+          "median_ns_per_op": 307.719,
+          "n_samples": 15,
+          "rounds_ns_per_op": [
+            367.2965,
+            318.654,
+            304.5895,
+            300.8215,
+            306.807,
+            303.7355,
+            304.448,
+            302.45,
+            299.2865,
+            307.719,
+            667.514,
+            636.106,
+            638.3705,
+            635.476,
+            640.002
+          ],
+          "final_bytes": 203,
+          "final_fnv1a64": "93d82d0819df39e3"
+        }
+      },
+      "ratios": {
+        "anjson_over_yyjson_min": 0.5801431070228694,
+        "anjson_over_yyjson_median": 1.2836711415284725
+      }
+    },
+    "5,7": {
+      "count": 5,
+      "m": 7,
+      "bytes": 888,
+      "sha256": "4c06a5ae796df3baff60392c532cd61f465c205c21f435d8b8f865fee1be8979",
+      "fnv1a64": "518be8d91f0ce7cd",
+      "output_identical": true,
+      "results": {
+        "anjson": {
+          "min_ns_per_op": 1514.954,
+          "median_ns_per_op": 1604.979,
+          "n_samples": 15,
+          "rounds_ns_per_op": [
+            1680.7615,
+            1732.6705,
+            1625.692,
+            1514.954,
+            1524.832,
+            1581.3215,
+            1625.5105,
+            1660.829,
+            1608.28,
+            1621.2775,
+            1584.2355,
+            1604.979,
+            1581.0235,
+            1539.547,
+            1549.354
+          ],
+          "final_bytes": 888,
+          "final_fnv1a64": "518be8d91f0ce7cd"
+        },
+        "yyjson": {
+          "min_ns_per_op": 2237.9805,
+          "median_ns_per_op": 2359.2075,
+          "n_samples": 15,
+          "rounds_ns_per_op": [
+            2311.02,
+            2333.909,
+            2493.858,
+            2359.2075,
+            2458.709,
+            2470.5965,
+            2454.9565,
+            2399.337,
+            2477.875,
+            2402.9175,
+            2286.557,
+            2286.94,
+            2306.8235,
+            2237.9805,
+            2311.4205
+          ],
+          "final_bytes": 888,
+          "final_fnv1a64": "518be8d91f0ce7cd"
+        }
+      },
+      "ratios": {
+        "anjson_over_yyjson_min": 0.6769290438410879,
+        "anjson_over_yyjson_median": 0.6803042970997676
+      }
+    },
+    "10,2": {
+      "count": 10,
+      "m": 2,
+      "bytes": 1695,
+      "sha256": "72bf48c0a6b4b8aafdfa4b2129da68f41f61abf5a316db6a7c040796c1d94184",
+      "fnv1a64": "eda17ae5e8f0c5ec",
+      "output_identical": true,
+      "results": {
+        "anjson": {
+          "min_ns_per_op": 1467.6755,
+          "median_ns_per_op": 3024.0945,
+          "n_samples": 15,
+          "rounds_ns_per_op": [
+            2971.537,
+            3005.2305,
+            2965.7615,
+            2974.6485,
+            2948.686,
+            3170.0425,
+            3109.5905,
+            3120.935,
+            3165.436,
+            3081.2575,
+            3024.0945,
+            3103.537,
+            3046.2425,
+            1947.083,
+            1467.6755
+          ],
+          "final_bytes": 1695,
+          "final_fnv1a64": "eda17ae5e8f0c5ec"
+        },
+        "yyjson": {
+          "min_ns_per_op": 3439.1695,
+          "median_ns_per_op": 4302.1265,
+          "n_samples": 15,
+          "rounds_ns_per_op": [
+            4549.364,
+            4325.9025,
+            4403.403,
+            4238.624,
+            4394.572,
+            4188.973,
+            4394.2105,
+            4302.1265,
+            4313.294,
+            4389.2705,
+            3439.1695,
+            3511.3145,
+            3520.444,
+            3493.804,
+            3475.244
+          ],
+          "final_bytes": 1695,
+          "final_fnv1a64": "eda17ae5e8f0c5ec"
+        }
+      },
+      "ratios": {
+        "anjson_over_yyjson_min": 0.4267528832178816,
+        "anjson_over_yyjson_median": 0.7029301672091697
+      }
+    },
+    "15,5": {
+      "count": 15,
+      "m": 5,
+      "bytes": 2556,
+      "sha256": "a6ce13f051e50875d6d56f64898de6bf99d83e68de074fe081ea9fc9bc246604",
+      "fnv1a64": "a1dda1ccd14a679b",
+      "output_identical": true,
+      "results": {
+        "anjson": {
+          "min_ns_per_op": 3374.5665,
+          "median_ns_per_op": 3411.537,
+          "n_samples": 15,
+          "rounds_ns_per_op": [
+            3409.2095,
+            3387.464,
+            3388.178,
+            3391.8865,
+            3380.1845,
+            3425.869,
+            3429.8465,
+            3404.467,
+            3374.5665,
+            3411.537,
+            3477.986,
+            3437.149,
+            3465.0945,
+            3525.694,
+            3430.421
+          ],
+          "final_bytes": 2556,
+          "final_fnv1a64": "a1dda1ccd14a679b"
+        },
+        "yyjson": {
+          "min_ns_per_op": 4758.978,
+          "median_ns_per_op": 4803.7425,
+          "n_samples": 15,
+          "rounds_ns_per_op": [
+            4806.1725,
+            4758.978,
+            4761.3,
+            4775.6275,
+            4766.3405,
+            4855.091,
+            4814.08,
+            4763.7645,
+            4851.545,
+            4828.7645,
+            4839.6815,
+            4803.7425,
+            4802.4015,
+            4813.662,
+            4778.8175
+          ],
+          "final_bytes": 2556,
+          "final_fnv1a64": "a1dda1ccd14a679b"
+        }
+      },
+      "ratios": {
+        "anjson_over_yyjson_min": 0.7090947888391163,
+        "anjson_over_yyjson_median": 0.7101831540720593
+      }
+    },
+    "25,4": {
+      "count": 25,
+      "m": 4,
+      "bytes": 4190,
+      "sha256": "20ec8d8dff34d5e6bc7cc967aae381034f419718d77c2e3a6d89eb7afc35b429",
+      "fnv1a64": "65b086245195a92f",
+      "output_identical": true,
+      "results": {
+        "anjson": {
+          "min_ns_per_op": 5479.2745,
+          "median_ns_per_op": 5567.1875,
+          "n_samples": 15,
+          "rounds_ns_per_op": [
+            5632.353,
+            5580.505,
+            5605.092,
+            5567.1875,
+            5623.1165,
+            5599.957,
+            5533.335,
+            5622.681,
+            5515.149,
+            5527.058,
+            5797.3655,
+            5560.422,
+            5527.1705,
+            5479.2745,
+            5495.63
+          ],
+          "final_bytes": 4190,
+          "final_fnv1a64": "65b086245195a92f"
+        },
+        "yyjson": {
+          "min_ns_per_op": 7621.6695,
+          "median_ns_per_op": 7649.212,
+          "n_samples": 15,
+          "rounds_ns_per_op": [
+            7630.8955,
+            7660.103,
+            7688.187,
+            7650.101,
+            7804.1785,
+            7940.6015,
+            7649.212,
+            7806.8565,
+            7631.5695,
+            7636.4105,
+            7624.7795,
+            7638.5015,
+            7621.6695,
+            7820.038,
+            7635.1555
+          ],
+          "final_bytes": 4190,
+          "final_fnv1a64": "65b086245195a92f"
+        }
+      },
+      "ratios": {
+        "anjson_over_yyjson_min": 0.718907386367252,
+        "anjson_over_yyjson_median": 0.7278118974869567
+      }
+    },
+    "40,8": {
+      "count": 40,
+      "m": 8,
+      "bytes": 6707,
+      "sha256": "e3f19ddce54ee0a9c5a21711a849861b95fe066f5cc0f011648fd8fcfd0f272d",
+      "fnv1a64": "52cb2c396e591392",
+      "output_identical": true,
+      "results": {
+        "anjson": {
+          "min_ns_per_op": 5260.629,
+          "median_ns_per_op": 5431.004,
+          "n_samples": 15,
+          "rounds_ns_per_op": [
+            8994.9235,
+            8750.1495,
+            8696.67,
+            8708.756,
+            8722.3795,
+            5416.074,
+            5302.848,
+            5274.151,
+            5260.629,
+            5398.3885,
+            5431.004,
+            5271.89,
+            5337.895,
+            5514.547,
+            5487.0755
+          ],
+          "final_bytes": 6707,
+          "final_fnv1a64": "52cb2c396e591392"
+        },
+        "yyjson": {
+          "min_ns_per_op": 7772.558,
+          "median_ns_per_op": 8141.2685,
+          "n_samples": 15,
+          "rounds_ns_per_op": [
+            11848.588,
+            12046.756,
+            12216.269,
+            12402.481,
+            12386.317,
+            8399.694,
+            8141.2685,
+            7955.7595,
+            7772.558,
+            7852.73,
+            7931.0905,
+            7874.428,
+            7919.803,
+            8158.6325,
+            8106.683
+          ],
+          "final_bytes": 6707,
+          "final_fnv1a64": "52cb2c396e591392"
+        }
+      },
+      "ratios": {
+        "anjson_over_yyjson_min": 0.6768208098286304,
+        "anjson_over_yyjson_median": 0.6670955515101854
+      }
+    },
+    "50,6": {
+      "count": 50,
+      "m": 6,
+      "bytes": 8397,
+      "sha256": "528c1caf02ea1b6935548e58f7a8612cf7ede4b29ccc98ef313daff8bd1884b2",
+      "fnv1a64": "b0b4fda5d46102a7",
+      "output_identical": true,
+      "results": {
+        "anjson": {
+          "min_ns_per_op": 6882.995,
+          "median_ns_per_op": 6994.887,
+          "n_samples": 15,
+          "rounds_ns_per_op": [
+            6996.618,
+            7053.456,
+            6975.309,
+            6903.1025,
+            6956.148,
+            7037.7595,
+            6886.539,
+            6935.7035,
+            6897.805,
+            7337.849,
+            7042.7745,
+            6994.887,
+            7001.7385,
+            6882.995,
+            6997.1935
+          ],
+          "final_bytes": 8397,
+          "final_fnv1a64": "b0b4fda5d46102a7"
+        },
+        "yyjson": {
+          "min_ns_per_op": 9650.9935,
+          "median_ns_per_op": 9870.689,
+          "n_samples": 15,
+          "rounds_ns_per_op": [
+            9664.0295,
+            9840.7975,
+            9650.9935,
+            9760.5725,
+            9693.0805,
+            9728.5685,
+            9811.6695,
+            9972.6975,
+            10217.4205,
+            9870.689,
+            10223.549,
+            9991.8905,
+            10033.091,
+            9940.665,
+            10034.905
+          ],
+          "final_bytes": 8397,
+          "final_fnv1a64": "b0b4fda5d46102a7"
+        }
+      },
+      "ratios": {
+        "anjson_over_yyjson_min": 0.7131903052260888,
+        "anjson_over_yyjson_median": 0.7086523544607676
+      }
+    },
+    "7,2": {
+      "count": 7,
+      "m": 2,
+      "bytes": 1200,
+      "sha256": "785a0e1a6100f0f1922a65b08a7ab5cc28d10da220d278c61b86aaae57703463",
+      "fnv1a64": "772a7da4e41ee378",
+      "output_identical": true,
+      "results": {
+        "anjson": {
+          "min_ns_per_op": 994.032,
+          "median_ns_per_op": 1025.5925,
+          "n_samples": 15,
+          "rounds_ns_per_op": [
+            1034.1845,
+            1010.723,
+            1032.15,
+            996.5365,
+            1056.8145,
+            1035.958,
+            1039.506,
+            1025.5925,
+            1043.52,
+            1033.4515,
+            998.058,
+            1018.704,
+            1000.3595,
+            1011.223,
+            994.032
+          ],
+          "final_bytes": 1200,
+          "final_fnv1a64": "772a7da4e41ee378"
+        },
+        "yyjson": {
+          "min_ns_per_op": 1578.8945,
+          "median_ns_per_op": 1633.274,
+          "n_samples": 15,
+          "rounds_ns_per_op": [
+            1642.2075,
+            1616.726,
+            1642.2825,
+            1627.2755,
+            1631.5865,
+            1635.1325,
+            1648.078,
+            1609.9135,
+            1639.5775,
+            1578.8945,
+            1680.892,
+            1646.716,
+            1633.274,
+            1607.573,
+            1579.0545
+          ],
+          "final_bytes": 1200,
+          "final_fnv1a64": "772a7da4e41ee378"
+        }
+      },
+      "ratios": {
+        "anjson_over_yyjson_min": 0.6295746802588773,
+        "anjson_over_yyjson_median": 0.6279365862678277
+      }
+    },
+    "23,11": {
+      "count": 23,
+      "m": 11,
+      "bytes": 3865,
+      "sha256": "48bb2dc249a28275d8f81cc244afc05a63fdaba270956138f44127b4b9dc4d6a",
+      "fnv1a64": "9da9234d618da6a4",
+      "output_identical": true,
+      "results": {
+        "anjson": {
+          "min_ns_per_op": 3168.6245,
+          "median_ns_per_op": 3194.0935,
+          "n_samples": 15,
+          "rounds_ns_per_op": [
+            3209.9555,
+            3731.384,
+            3202.754,
+            3199.486,
+            3188.149,
+            3178.2325,
+            3191.158,
+            3186.6395,
+            3174.25,
+            3168.6245,
+            3173.967,
+            3231.636,
+            3194.0935,
+            3200.241,
+            3203.7275
+          ],
+          "final_bytes": 3865,
+          "final_fnv1a64": "9da9234d618da6a4"
+        },
+        "yyjson": {
+          "min_ns_per_op": 4617.2,
+          "median_ns_per_op": 4762.875,
+          "n_samples": 15,
+          "rounds_ns_per_op": [
+            4698.6875,
+            4762.875,
+            4820.5915,
+            4746.1415,
+            5072.0205,
+            4898.301,
+            4834.9695,
+            4728.669,
+            4815.699,
+            4759.891,
+            4886.4005,
+            4942.411,
+            4762.816,
+            4617.2,
+            4645.739
+          ],
+          "final_bytes": 3865,
+          "final_fnv1a64": "9da9234d618da6a4"
+        }
+      },
+      "ratios": {
+        "anjson_over_yyjson_min": 0.6862653772849346,
+        "anjson_over_yyjson_median": 0.6706229955646537
+      }
+    }
+  }
+}

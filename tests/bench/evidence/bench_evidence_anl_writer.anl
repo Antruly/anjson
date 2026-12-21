@@ -1,0 +1,70 @@
+(anl 1
+  (module bench.evidence.anl_writer)
+  (import "../../../src/anjson.anl" (only minify_or pretty_or))
+  (import "fs.anl" (only read_file))
+  (import "io.anl" (only println_u64))
+  (import "time.anl" (only monotonic_ns))
+  (import "args.anl" (only get))
+  (import "string.anl" (only parse_u64_or equals print_string))
+
+  ;; AnLang direct writer timing for the evidence harness.
+  ;; Usage: bench_evidence_anl_writer <minify|pretty> <file> <iters> <warmup>
+  ;;                                  <rounds> [emit]
+  ;; Timed mode prints one round line of nine values:
+  ;;   write_ns free_ns 0 0 ok 0 0 out_len 0
+  ;; free_ns is 0: AnLang strings have no per-value free call here.  The
+  ;; output bytes/hash are verified separately by running with "emit" and
+  ;; hashing stdout in the parent harness.
+  (fn do_op
+    (params (op string) (data string)) (ret string) (effects alloc)
+    (if (call equals op "minify") (do
+      (return (call minify_or data "EVIDENCE_WRITER_FALLBACK"))) (do))
+    (return (call pretty_or data (const u32 2) "EVIDENCE_WRITER_FALLBACK")))
+
+  (fn main
+    (params)
+    (ret u32)
+    (effects io alloc)
+    (let op (call get (const u64 0)))
+    (let file (call get (const u64 1)))
+    (let iters (call parse_u64_or (call get (const u64 2)) (const u64 5)))
+    (let warm (call parse_u64_or (call get (const u64 3)) (const u64 2)))
+    (let rounds (call parse_u64_or (call get (const u64 4)) (const u64 5)))
+    (let emit (call get (const u64 5)))
+    (let data (call read_file file))
+    (if (call equals emit "emit") (do
+      (let out (call do_op op data))
+      (call print_string out)
+      (return (const u32 0))) (do))
+    (let w (const u64 0))
+    (while (lt w warm) (do
+      (let rw (call do_op op data))
+      (drop rw)
+      (set w (add w (const u64 1)))))
+    (let r (const u64 0))
+    (while (lt r rounds) (do
+      (let write_ns (const u64 0))
+      (let ok (const u64 0))
+      (let out_len (const u64 0))
+      (let j (const u64 0))
+      (while (lt j iters) (do
+        (let t0 (call monotonic_ns))
+        (let res (call do_op op data))
+        (let t1 (call monotonic_ns))
+        (set write_ns (add write_ns (sub t1 t0)))
+        (if (not (call equals res "EVIDENCE_WRITER_FALLBACK")) (do
+          (set ok (add ok (const u64 1)))
+          (set out_len (str.len res))) (do))
+        (drop res)
+        (set j (add j (const u64 1)))))
+      (call println_u64 write_ns)
+      (call println_u64 (const u64 0))
+      (call println_u64 (const u64 0))
+      (call println_u64 (const u64 0))
+      (call println_u64 ok)
+      (call println_u64 (const u64 0))
+      (call println_u64 (const u64 0))
+      (call println_u64 out_len)
+      (call println_u64 (const u64 0))
+      (set r (add r (const u64 1)))))
+    (return (const u32 0))))
