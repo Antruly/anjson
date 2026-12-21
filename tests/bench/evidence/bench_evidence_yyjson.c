@@ -323,6 +323,181 @@ static int run_mem(const char *corpus, const char *file, const char *variant,
   return doc != NULL ? 0 : 1;
 }
 
+
+/* ---- mutable DOM probe workloads ---- */
+
+static int y_obj_add_copied(yyjson_mut_doc *doc, yyjson_mut_val *obj,
+                            const char *key, yyjson_mut_val *val) {
+  if (!val) return 0;
+  yyjson_mut_val *k = yyjson_mut_strcpy(doc, key);
+  return k && yyjson_mut_obj_add(obj, k, val);
+}
+
+static int y_mut_probe(yyjson_mut_doc *md) {
+  if (!md) return -1;
+  yyjson_mut_val *root = yyjson_mut_doc_get_root(md);
+  if (!root) return -1;
+  if (yyjson_mut_is_obj(root)) {
+    yyjson_mut_val *o = yyjson_mut_obj(md);
+    if (!o || !y_obj_add_copied(md, root, "anjson_probe", o)) return -2;
+    if (!y_obj_add_copied(md, o, "n", yyjson_mut_sint(md, 12345))) return -2;
+    if (!y_obj_add_copied(md, o, "s", yyjson_mut_strcpy(md, "probe"))) return -2;
+    yyjson_mut_val *a = yyjson_mut_arr(md);
+    if (!a || !y_obj_add_copied(md, o, "a", a)) return -2;
+    if (!yyjson_mut_arr_add_sint(md, a, 1) ||
+        !yyjson_mut_arr_add_sint(md, a, 2) ||
+        !yyjson_mut_arr_add_sint(md, a, 3)) return -2;
+    (void)yyjson_mut_arr_replace(a, 1, yyjson_mut_sint(md, 99));
+    if (!yyjson_mut_arr_insert(a, yyjson_mut_sint(md, 7), 0)) return -2;
+    (void)yyjson_mut_arr_remove(a, 2);
+  } else if (yyjson_mut_is_arr(root)) {
+    if (!yyjson_mut_arr_add_sint(md, root, 12345)) return -2;
+    if (!yyjson_mut_arr_add_strcpy(md, root, "probe")) return -2;
+  }
+  return 0;
+}
+
+static char y_build_keys[50][8];
+static char y_build_vals[50][64];
+static char y_build_lines[50][64];
+
+static void y_build_init_tables(void) {
+  for (int i = 0; i < 50; i++) {
+    snprintf(y_build_keys[i], sizeof y_build_keys[i], "k%02d", i);
+    snprintf(y_build_vals[i], sizeof y_build_vals[i], "value_%d", i);
+    snprintf(y_build_lines[i], sizeof y_build_lines[i], "line\nbreak_%d", i);
+  }
+}
+
+static yyjson_mut_doc *y_mut_build_doc(void) {
+  yyjson_mut_doc *doc = yyjson_mut_doc_new(NULL);
+  if (!doc) return NULL;
+  yyjson_mut_val *root = yyjson_mut_obj(doc);
+  if (!root) { yyjson_mut_doc_free(doc); return NULL; }
+  yyjson_mut_doc_set_root(doc, root);
+  for (int i = 0; i < 50; i++) {
+    const char *key = y_build_keys[i];
+    yyjson_mut_val *v = NULL;
+    switch (i % 10) {
+      case 0: v = yyjson_mut_sint(doc, (int64_t)i * 100 - 500); break;
+      case 1: {
+        const char *val = y_build_vals[i];
+        int vl = (int)strlen(val);
+        v = yyjson_mut_strncpy(doc, val, (size_t)vl);
+        break;
+      }
+      case 2: v = yyjson_mut_bool(doc, (i & 1) != 0); break;
+      case 3: v = yyjson_mut_uint(doc, 10000000000000000000ull + (uint64_t)i); break;
+      case 4: v = yyjson_mut_real(doc, (double)i + 0.5); break;
+      case 5: {
+        yyjson_mut_val *a = yyjson_mut_arr(doc);
+        if (a && yyjson_mut_arr_add_sint(doc, a, i) &&
+            yyjson_mut_arr_add_sint(doc, a, i + 1) &&
+            yyjson_mut_arr_add_sint(doc, a, i + 2)) v = a;
+        break;
+      }
+      case 6: {
+        yyjson_mut_val *o = yyjson_mut_obj(doc);
+        if (o && y_obj_add_copied(doc, o, "x", yyjson_mut_sint(doc, i)) &&
+            y_obj_add_copied(doc, o, "y", yyjson_mut_strcpy(doc, "s"))) v = o;
+        break;
+      }
+      case 7: v = yyjson_mut_null(doc); break;
+      case 8: {
+        const char *val = y_build_lines[i];
+        int vl = (int)strlen(val);
+        v = yyjson_mut_strncpy(doc, val, (size_t)vl);
+        break;
+      }
+      default: v = yyjson_mut_sint(doc, -(int64_t)i); break;
+    }
+    if (!v || !y_obj_add_copied(doc, root, key, v)) {
+      yyjson_mut_doc_free(doc); return NULL;
+    }
+  }
+  (void)yyjson_mut_obj_remove_key(root, "k05");
+  {
+    yyjson_mut_val *a5 = yyjson_mut_arr(doc);
+    if (!a5 || !y_obj_add_copied(doc, root, "k05", a5) ||
+        !yyjson_mut_arr_add_sint(doc, a5, 111) ||
+        !yyjson_mut_arr_add_sint(doc, a5, 222)) {
+      yyjson_mut_doc_free(doc); return NULL;
+    }
+  }
+  {
+    yyjson_mut_val *a15 = yyjson_mut_obj_get(root, "k15");
+    if (!a15) { yyjson_mut_doc_free(doc); return NULL; }
+    (void)yyjson_mut_arr_replace(a15, 1, yyjson_mut_sint(doc, 777));
+    if (!yyjson_mut_arr_append(a15, yyjson_mut_sint(doc, 888)) ||
+        !yyjson_mut_arr_insert(a15, yyjson_mut_sint(doc, 111), 0)) {
+      yyjson_mut_doc_free(doc); return NULL;
+    }
+  }
+  {
+    yyjson_mut_val *o26 = yyjson_mut_obj_get(root, "k26");
+    if (!o26 || !y_obj_add_copied(doc, o26, "z", yyjson_mut_sint(doc, 99)) ||
+        !y_obj_add_copied(doc, root, "tail", yyjson_mut_strcpy(doc, "done"))) {
+      yyjson_mut_doc_free(doc); return NULL;
+    }
+  }
+  return doc;
+}
+
+static int run_mut_build(uint64_t iters, uint64_t warm, uint64_t rounds) {
+  y_build_init_tables();
+  yyjson_mut_doc *d0 = y_mut_build_doc();
+  if (!d0) return 4;
+  size_t exp_len = 0;
+  char *o0 = yyjson_mut_write(d0, 0, &exp_len);
+  if (!o0 || exp_len == 0) {
+    free(o0); yyjson_mut_doc_free(d0); return 4;
+  }
+  uint64_t exp_hash = evidence_fnv_bytes((const uint8_t *)o0, exp_len);
+  free(o0);
+  yyjson_mut_doc_free(d0);
+  for (uint64_t i = 0; i < warm; i++) {
+    yyjson_mut_doc *d = y_mut_build_doc();
+    size_t n = 0;
+    char *w = d ? yyjson_mut_write(d, 0, &n) : NULL;
+    free(w);
+    if (d) yyjson_mut_doc_free(d);
+  }
+  for (uint64_t r = 0; r < rounds; r++) {
+    uint64_t build_ns = 0, write_ns = 0, outfree_ns = 0, free_ns = 0, ok = 0;
+    for (uint64_t i = 0; i < iters; i++) {
+      uint64_t t0 = now_ns();
+      yyjson_mut_doc *d = y_mut_build_doc();
+      uint64_t t1 = now_ns();
+      size_t n = 0;
+      char *w = d ? yyjson_mut_write(d, 0, &n) : NULL;
+      uint64_t t2 = now_ns();
+      if (w && n == exp_len) ok++;
+      free(w);
+      uint64_t t3 = now_ns();
+      if (d) yyjson_mut_doc_free(d);
+      uint64_t t4 = now_ns();
+      build_ns += t1 - t0; write_ns += t2 - t1;
+      outfree_ns += t3 - t2; free_ns += t4 - t3;
+    }
+    {
+      yyjson_mut_doc *dc = y_mut_build_doc();
+      size_t n = 0;
+      char *w = dc ? yyjson_mut_write(dc, 0, &n) : NULL;
+      uint64_t h = w ? evidence_fnv_bytes((const uint8_t *)w, n) : 0;
+      int bad = (n != exp_len || h != exp_hash);
+      free(w);
+      if (dc) yyjson_mut_doc_free(dc);
+      if (bad) {
+        fprintf(stderr, "mut_build output changed\n");
+        return 4;
+      }
+    }
+    print_round(build_ns, free_ns, write_ns, outfree_ns, ok, 0, 0,
+                exp_len, exp_hash);
+  }
+  return 0;
+}
+
 int main(int argc, char **argv) {
   if (argc < 3) return 2;
   const char *mode = argv[1];
@@ -341,6 +516,10 @@ int main(int argc, char **argv) {
   const char *variant = argc > 7 ? argv[7] : "default";
   size_t pool_bytes = argc > 8 ? (size_t)strtoull(argv[8], NULL, 10) : 0;
   if (iters == 0 || rounds == 0) return 2;
+  if (strcmp(mode, "mut_build") == 0) {
+    (void)file; (void)qfile; (void)variant; (void)pool_bytes;
+    return run_mut_build(iters, warm, rounds);
+  }
   if (strcmp(variant, "default") != 0 && strcmp(variant, "insitu") != 0 &&
       strcmp(variant, "pool") != 0) {
     fprintf(stderr, "unknown variant: %s\n", variant);
@@ -350,11 +529,19 @@ int main(int argc, char **argv) {
     fprintf(stderr, "pool variant requires pool_bytes\n");
     return 2;
   }
+  int is_doc_write = strcmp(mode, "doc_write_compact") == 0 ||
+                     strcmp(mode, "doc_write_pretty") == 0;
+  int is_mut_parse = strcmp(mode, "mut_parse_modify") == 0;
   int is_pretty = strcmp(mode, "stringify_pretty") == 0;
   int is_stringify = strcmp(mode, "stringify") == 0 || is_pretty;
   int is_access = strcmp(mode, "access") == 0;
   int is_parse = strcmp(mode, "parse") == 0;
-  if (!is_parse && !is_access && !is_stringify) return 2;
+  if (!is_parse && !is_access && !is_stringify && !is_doc_write && !is_mut_parse)
+    return 2;
+  if ((is_doc_write || is_mut_parse) && strcmp(variant, "default") != 0) {
+    fprintf(stderr, "writer/mutable modes require default variant\n");
+    return 2;
+  }
 
   EvidenceQueryList qs;
   qs.items = NULL; qs.count = 0;
@@ -365,6 +552,142 @@ int main(int argc, char **argv) {
   size_t len = 0;
   char *buf = read_file_padded(file, &len);
   if (!buf) { evidence_free_queries(&qs); return 3; }
+
+  if (is_doc_write) {
+    yyjson_write_flag wflg = strcmp(mode, "doc_write_pretty") == 0
+                                 ? YYJSON_WRITE_PRETTY_TWO_SPACES : 0;
+    yyjson_read_err err;
+    err.code = 0; err.msg = ""; err.pos = 0;
+    yyjson_doc *d0 = yyjson_read_opts(buf, len, 0, NULL, &err);
+    if (!d0) { fprintf(stderr, "doc_write setup parse failed\\n"); free(buf); return 4; }
+    size_t exp_len = 0;
+    char *o0 = yyjson_write(d0, wflg, &exp_len);
+    if (!o0 || exp_len == 0) {
+      fprintf(stderr, "doc_write setup write failed\\n");
+      free(o0); yyjson_doc_free(d0); free(buf); return 4;
+    }
+    uint64_t exp_hash = evidence_fnv_bytes((const uint8_t *)o0, exp_len);
+    free(o0);
+    yyjson_doc_free(d0);
+    for (uint64_t i = 0; i < warm; i++) {
+      err.code = 0; err.msg = ""; err.pos = 0;
+      yyjson_doc *d = yyjson_read_opts(buf, len, 0, NULL, &err);
+      size_t n = 0;
+      char *w = d ? yyjson_write(d, wflg, &n) : NULL;
+      free(w);
+      if (d) yyjson_doc_free(d);
+    }
+    for (uint64_t r = 0; r < rounds; r++) {
+      uint64_t parse_ns = 0, write_ns = 0, outfree_ns = 0, free_ns = 0, ok = 0;
+      for (uint64_t i = 0; i < iters; i++) {
+        err.code = 0; err.msg = ""; err.pos = 0;
+        uint64_t t0 = now_ns();
+        yyjson_doc *d = yyjson_read_opts(buf, len, 0, NULL, &err);
+        uint64_t t1 = now_ns();
+        size_t n = 0;
+        char *w = d ? yyjson_write(d, wflg, &n) : NULL;
+        uint64_t t2 = now_ns();
+        if (w && n == exp_len) ok++;
+        free(w);
+        uint64_t t3 = now_ns();
+        if (d) yyjson_doc_free(d);
+        uint64_t t4 = now_ns();
+        parse_ns += t1 - t0; write_ns += t2 - t1;
+        outfree_ns += t3 - t2; free_ns += t4 - t3;
+      }
+      {
+        yyjson_doc *d = yyjson_read_opts(buf, len, 0, NULL, &err);
+        size_t n = 0;
+        char *w = d ? yyjson_write(d, wflg, &n) : NULL;
+        uint64_t h = w ? evidence_fnv_bytes((const uint8_t *)w, n) : 0;
+        int bad = (n != exp_len || h != exp_hash);
+        free(w);
+        if (d) yyjson_doc_free(d);
+        if (bad) {
+          fprintf(stderr, "doc_write output changed\\n");
+          free(buf); return 4;
+        }
+      }
+      print_round(parse_ns, free_ns, write_ns, outfree_ns, ok, 0, 0,
+                  exp_len, exp_hash);
+    }
+    free(buf);
+    return 0;
+  }
+
+  if (is_mut_parse) {
+    yyjson_read_err err;
+    err.code = 0; err.msg = ""; err.pos = 0;
+    yyjson_doc *d0 = yyjson_read_opts(buf, len, 0, NULL, &err);
+    yyjson_mut_doc *m0 = d0 ? yyjson_doc_mut_copy(d0, NULL) : NULL;
+    if (d0) yyjson_doc_free(d0);
+    if (!m0 || y_mut_probe(m0) != 0) {
+      fprintf(stderr, "mut_parse setup failed\\n");
+      if (m0) yyjson_mut_doc_free(m0);
+      free(buf); return 4;
+    }
+    size_t exp_len = 0;
+    char *o0 = yyjson_mut_write(m0, 0, &exp_len);
+    if (!o0 || exp_len == 0) {
+      free(o0); yyjson_mut_doc_free(m0); free(buf); return 4;
+    }
+    uint64_t exp_hash = evidence_fnv_bytes((const uint8_t *)o0, exp_len);
+    free(o0);
+    yyjson_mut_doc_free(m0);
+    for (uint64_t i = 0; i < warm; i++) {
+      err.code = 0; err.msg = ""; err.pos = 0;
+      yyjson_doc *d = yyjson_read_opts(buf, len, 0, NULL, &err);
+      yyjson_mut_doc *m = d ? yyjson_doc_mut_copy(d, NULL) : NULL;
+      if (d) yyjson_doc_free(d);
+      if (m) (void)y_mut_probe(m);
+      size_t n = 0;
+      char *w = m ? yyjson_mut_write(m, 0, &n) : NULL;
+      free(w);
+      if (m) yyjson_mut_doc_free(m);
+    }
+    for (uint64_t r = 0; r < rounds; r++) {
+      uint64_t build_ns = 0, write_ns = 0, outfree_ns = 0, free_ns = 0, ok = 0;
+      for (uint64_t i = 0; i < iters; i++) {
+        err.code = 0; err.msg = ""; err.pos = 0;
+        uint64_t t0 = now_ns();
+        yyjson_doc *d = yyjson_read_opts(buf, len, 0, NULL, &err);
+        yyjson_mut_doc *m = d ? yyjson_doc_mut_copy(d, NULL) : NULL;
+        if (d) yyjson_doc_free(d);
+        int pr = m ? y_mut_probe(m) : -1;
+        uint64_t t1 = now_ns();
+        size_t n = 0;
+        char *w = (m && pr == 0) ? yyjson_mut_write(m, 0, &n) : NULL;
+        uint64_t t2 = now_ns();
+        if (w && n == exp_len) ok++;
+        free(w);
+        uint64_t t3 = now_ns();
+        if (m) yyjson_mut_doc_free(m);
+        uint64_t t4 = now_ns();
+        build_ns += t1 - t0; write_ns += t2 - t1;
+        outfree_ns += t3 - t2; free_ns += t4 - t3;
+      }
+      {
+        yyjson_doc *d = yyjson_read_opts(buf, len, 0, NULL, &err);
+        yyjson_mut_doc *m = d ? yyjson_doc_mut_copy(d, NULL) : NULL;
+        if (d) yyjson_doc_free(d);
+        int pr = m ? y_mut_probe(m) : -1;
+        size_t n = 0;
+        char *w = (m && pr == 0) ? yyjson_mut_write(m, 0, &n) : NULL;
+        uint64_t h = w ? evidence_fnv_bytes((const uint8_t *)w, n) : 0;
+        int bad = (n != exp_len || h != exp_hash);
+        free(w);
+        if (m) yyjson_mut_doc_free(m);
+        if (bad) {
+          fprintf(stderr, "mut_parse output changed\\n");
+          free(buf); return 4;
+        }
+      }
+      print_round(build_ns, free_ns, write_ns, outfree_ns, ok, 0, 0,
+                  exp_len, exp_hash);
+    }
+    free(buf);
+    return 0;
+  }
 
   char *mbuf = NULL;
   char *pbuf = NULL;

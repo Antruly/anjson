@@ -515,6 +515,9 @@ def main():
     ap.add_argument("--csv-out", default=str(BUILD / "bench_evidence_samples.csv"))
     ap.add_argument("--no-memory", action="store_true")
     ap.add_argument("--no-write", action="store_true")
+    ap.add_argument("--writer-mutable", action="store_true",
+                    help="run only parsed-DOM writer and mutable DOM workloads "
+                         "(doc_write_compact/pretty, mut_parse_modify, mut_build)")
     args = ap.parse_args()
     if args.passes < 3 or args.rounds < 5:
         print("note: protocol uses >=3 passes x >=5 rounds; raising minimum",
@@ -665,6 +668,365 @@ def main():
         "libanjson_native_so": sha256_file(lib_native),
         **yy_sha,
     }
+
+    if args.writer_mutable:
+        if yy_bin is None or yy_src is None:
+            raise SystemExit("yyjson source not found; writer/mutable comparison needs it")
+        wm_configs = [
+            {"id": "anjson-capi-baseline",
+             "label": "C -> anjson C API (baseline)",
+             "kind": "anjson", "driver": anjson_driver, "env": env_base,
+             "variant": "default",
+             "compile": "anlangc build --shared src/capi.anl -o build/libanjson.so; "
+                        "driver clang -std=c11 -O3 -march=native"},
+            {"id": "anjson-capi-native",
+             "label": "C -> anjson C API (native)",
+             "kind": "anjson", "driver": anjson_driver, "env": env_native,
+             "variant": "default",
+             "compile": "anlangc build --shared --cpu native src/capi.anl "
+                        "-o build/libanjson_native.so; driver clang -O3 -march=native"},
+            {"id": "yyjson-native",
+             "label": "C -> yyjson native (-O3 -march=native)",
+             "kind": "yyjson", "driver": yy_bin, "env": None,
+             "variant": "default",
+             "compile": "clang -std=c11 -O3 -march=native bench_evidence_yyjson.c yyjson.c"},
+        ]
+
+        def run_wm_cmd(cfg, mode, path, iters, warm):
+            if cfg["kind"] == "anjson":
+                cmd = [str(cfg["driver"]), mode, str(path), "-",
+                       str(iters), str(warm), str(args.rounds)]
+            else:
+                cmd = [str(cfg["driver"]), mode, str(path), "-",
+                       str(iters), str(warm), str(args.rounds), cfg["variant"], "0"]
+            if pin:
+                cmd = [pin[0], "-c", pin[1]] + cmd
+            r = run_capture(cmd, env=cfg["env"], timeout=1800)
+            return parse_rows(r.stdout, args.rounds)
+
+        wm_csv = []
+        wm_anomalies = []
+
+        def record_wm_csv(cid, category, workload, cfg, pass_idx, round_idx,
+                          nbytes, iters, row):
+            wm_csv.append({
+                "corpus": cid, "category": category, "workload": workload,
+                "config": cfg["id"], "kind": cfg["kind"],
+                "variant": cfg.get("variant", ""),
+                "pass": pass_idx, "round": round_idx, "iters": iters,
+                "bytes": nbytes,
+                "parse_ns_sum": row["parse_ns_sum"],
+                "free_ns_sum": row["free_ns_sum"],
+                "query_ns_sum": 0,
+                "copy_ns_sum": row["copy_ns_sum"],
+                "write_ns_sum": row["access_ns_sum"],
+                "ok": row["ok"], "root_chk": 0,
+                "query_chk": row["query_chk"],
+                "out_len": row["out_len"], "out_hash": row["out_hash"],
+            })
+
+        def summarize_wm_rows(rows, iters, workload):
+            p = stats_from_sums([r["parse_ns_sum"] for r in rows], iters)
+            w = stats_from_sums([r["access_ns_sum"] for r in rows], iters)
+            f = stats_from_sums([r["free_ns_sum"] for r in rows], iters)
+            o = stats_from_sums([r["copy_ns_sum"] for r in rows], iters)
+            pw = stats_add(p, w)
+            total = stats_add(stats_add(pw, f), o)
+            if workload.startswith("mut_"):
+                build = p
+                write = w
+                return {"build_plus_modify": build, "write": write,
+                        "write_free": stats_add(w, f),
+                        "free_doc": f, "free_output": o,
+                        "build_write_free_all": total}
+            return {"parse": p, "write": w, "parse_write": pw,
+                    "free_doc": f, "free_output": o,
+                    "parse_write_free_all": total}
+
+        wm_out = {"workloads": {}, "mutable_build": {}}
+
+        def run_corpus_wm_workload(workload, cid, category, p, nbytes, iters, warm):
+            pass_rows = {c["id"]: [] for c in wm_configs}
+            for pass_idx in range(args.passes):
+                order = wm_configs if pass_idx % 2 == 0 else list(reversed(wm_configs))
+                for cfg in order:
+                    rows = run_wm_cmd(cfg, workload, p, iters, warm)
+                    pass_rows[cfg["id"]].append(rows)
+                    for ri, row in enumerate(rows):
+                        record_wm_csv(cid, category, workload, cfg, pass_idx, ri,
+                                      nbytes, iters, row)
+                        if row["ok"] != iters:
+                            wm_anomalies.append({
+                                "kind": "ok_count", "corpus": cid,
+                                "workload": workload, "config": cfg["id"],
+                                "pass": pass_idx, "round": ri,
+                                "ok": row["ok"], "iters": iters})
+            cfgs_out = {}
+            for cfg in wm_configs:
+                flat = [r for prow in pass_rows[cfg["id"]] for r in prow]
+                st = summarize_wm_rows(flat, iters, workload)
+                lens = {r["out_len"] for r in flat}
+                hashes = {r["out_hash"] for r in flat if r["out_hash"] != 0}
+                if len(lens) != 1:
+                    wm_anomalies.append({"kind": "output_length_changed",
+                                         "corpus": cid, "workload": workload,
+                                         "config": cfg["id"], "values": sorted(lens)})
+                if len(hashes) > 1:
+                    wm_anomalies.append({"kind": "output_hash_changed",
+                                         "corpus": cid, "workload": workload,
+                                         "config": cfg["id"], "values": sorted(hashes)})
+                out_len = flat[0]["out_len"]
+                out_hash = flat[0]["out_hash"]
+                cfgs_out[cfg["id"]] = {
+                    "label": cfg["label"], "kind": cfg["kind"],
+                    "variant": cfg.get("variant"), "compile": cfg["compile"],
+                    **st,
+                    "output": {"bytes": out_len, "fnv1a64": out_hash},
+                    "n_round_samples": len(flat),
+                    "passes_rounds": [
+                        [{k: r[k] for k in ROW_KEYS} for r in prow]
+                        for prow in pass_rows[cfg["id"]]],
+                }
+            cross = {}
+            an = cfgs_out["anjson-capi-native"]["output"]
+            yy = cfgs_out["yyjson-native"]["output"]
+            cross["anjson_native_vs_yyjson_native"] = {
+                "anjson_bytes": an["bytes"], "anjson_fnv1a64": an["fnv1a64"],
+                "yyjson_bytes": yy["bytes"], "yyjson_fnv1a64": yy["fnv1a64"],
+                "bytes_and_fnv_equal": (an["bytes"] == yy["bytes"] and
+                                        an["fnv1a64"] == yy["fnv1a64"]),
+            }
+            if not cross["anjson_native_vs_yyjson_native"]["bytes_and_fnv_equal"]:
+                wm_anomalies.append({"kind": "output_mismatch_cross_backend",
+                                     "corpus": cid, "workload": workload,
+                                     "anjson": an, "yyjson": yy})
+            base = cfgs_out["anjson-capi-baseline"]["output"]
+            anjson_outputs_equal = (base["bytes"] == an["bytes"] and
+                                    base["fnv1a64"] == an["fnv1a64"])
+            cross["anjson_baseline_vs_native"] = {
+                "bytes_and_fnv_equal": anjson_outputs_equal}
+            if not anjson_outputs_equal:
+                wm_anomalies.append({"kind": "output_mismatch_anjson_profiles",
+                                     "corpus": cid, "workload": workload})
+            ratios = {}
+            for cfgid in ("anjson-capi-baseline", "anjson-capi-native"):
+                key = "parse_write" if not workload.startswith("mut_") else "build_write_free_all"
+                if workload.startswith("mut_"):
+                    key_cmp = "build_write_free_all"
+                else:
+                    key_cmp = "parse_write"
+                ratios[cfgid] = {
+                    "vs_yyjson_native": {
+                        "parse_write": ratio_pair(
+                            cfgs_out[cfgid].get("parse_write"),
+                            cfgs_out["yyjson-native"].get("parse_write")),
+                        "write": ratio_pair(
+                            cfgs_out[cfgid].get("write"),
+                            cfgs_out["yyjson-native"].get("write")),
+                        "parse": ratio_pair(
+                            cfgs_out[cfgid].get("parse"),
+                            cfgs_out["yyjson-native"].get("parse")),
+                        "build_write_free_all": ratio_pair(
+                            cfgs_out[cfgid].get("build_write_free_all"),
+                            cfgs_out["yyjson-native"].get("build_write_free_all")),
+                    }
+                }
+            wm_out["workloads"].setdefault(workload, {})[cid] = {
+                "category": category, "bytes": nbytes, "iters": iters,
+                "warmup": warm, "configs": cfgs_out,
+                "cross_backend_output": cross, "ratios": ratios,
+            }
+            print(f"  {workload} {cid}: "
+                  + ", ".join(
+                      f"{k}={cfgs_out[k]['write']['median_ns_per_op']:.0f}ns"
+                      for k in cfgs_out)
+                  + f" equal={cross['anjson_native_vs_yyjson_native']['bytes_and_fnv_equal']}")
+
+        for spec, p in selected:
+            cid = spec["id"]
+            nbytes = spec["bytes"]
+            category = spec.get("category", "representative")
+            iters = spec["bench"]["iters"]
+            warm = spec["bench"]["warmup"]
+            for workload in ("doc_write_compact", "doc_write_pretty",
+                             "mut_parse_modify"):
+                run_corpus_wm_workload(workload, cid, category, p, nbytes,
+                                       iters, warm)
+
+        # synthetic mutable build/modify/write workload (50-item /json object)
+        mb_iters = 200
+        mb_warm = 20
+        mb_pass_rows = {c["id"]: [] for c in wm_configs}
+        dummy_path = next(p for _, p in selected)
+        for pass_idx in range(args.passes):
+            order = wm_configs if pass_idx % 2 == 0 else list(reversed(wm_configs))
+            for cfg in order:
+                rows = run_wm_cmd(cfg, "mut_build", dummy_path, mb_iters, mb_warm)
+                mb_pass_rows[cfg["id"]].append(rows)
+                for ri, row in enumerate(rows):
+                    record_wm_csv("mut_build", "synthetic", "mut_build", cfg,
+                                  pass_idx, ri, 0, mb_iters, row)
+                    if row["ok"] != mb_iters:
+                        wm_anomalies.append({
+                            "kind": "ok_count", "corpus": "mut_build",
+                            "workload": "mut_build", "config": cfg["id"],
+                            "pass": pass_idx, "round": ri,
+                            "ok": row["ok"], "iters": mb_iters})
+        mb_cfgs = {}
+        for cfg in wm_configs:
+            flat = [r for prow in mb_pass_rows[cfg["id"]] for r in prow]
+            st = summarize_wm_rows(flat, mb_iters, "mut_build")
+            lens = {r["out_len"] for r in flat}
+            hashes = {r["out_hash"] for r in flat if r["out_hash"] != 0}
+            if len(lens) != 1 or len(hashes) > 1:
+                wm_anomalies.append({"kind": "mut_build_output_changed",
+                                     "config": cfg["id"]})
+            mb_cfgs[cfg["id"]] = {
+                "label": cfg["label"], "kind": cfg["kind"], "compile": cfg["compile"],
+                **st,
+                "output": {"bytes": flat[0]["out_len"],
+                           "fnv1a64": flat[0]["out_hash"]},
+                "n_round_samples": len(flat),
+                "passes_rounds": [
+                    [{k: r[k] for k in ROW_KEYS} for r in prow]
+                    for prow in mb_pass_rows[cfg["id"]]],
+            }
+        mb_cross = {}
+        an = mb_cfgs["anjson-capi-native"]["output"]
+        yy = mb_cfgs["yyjson-native"]["output"]
+        mb_cross["anjson_native_vs_yyjson_native"] = {
+            "anjson_bytes": an["bytes"], "anjson_fnv1a64": an["fnv1a64"],
+            "yyjson_bytes": yy["bytes"], "yyjson_fnv1a64": yy["fnv1a64"],
+            "bytes_and_fnv_equal": (an["bytes"] == yy["bytes"] and
+                                    an["fnv1a64"] == yy["fnv1a64"]),
+        }
+        if not mb_cross["anjson_native_vs_yyjson_native"]["bytes_and_fnv_equal"]:
+            wm_anomalies.append({"kind": "mut_build_output_mismatch",
+                                 "anjson": an, "yyjson": yy})
+        wm_out["mutable_build"] = {
+            "description": "synthetic /json-shaped object with 50 keys of mixed "
+                           "types, modified (remove/re-add key, array set/append/"
+                           "insert, nested add, new tail key) then serialized compactly",
+            "iters": mb_iters, "warmup": mb_warm,
+            "configs": mb_cfgs, "cross_backend_output": mb_cross,
+            "ratios": {
+                cfgid: {
+                    "vs_yyjson_native": {
+                        "build_plus_modify": ratio_pair(
+                            mb_cfgs[cfgid].get("build_plus_modify"),
+                            mb_cfgs["yyjson-native"].get("build_plus_modify")),
+                        "write": ratio_pair(
+                            mb_cfgs[cfgid].get("write"),
+                            mb_cfgs["yyjson-native"].get("write")),
+                        "build_write_free_all": ratio_pair(
+                            mb_cfgs[cfgid].get("build_write_free_all"),
+                            mb_cfgs["yyjson-native"].get("build_write_free_all")),
+                    }
+                }
+                for cfgid in ("anjson-capi-baseline", "anjson-capi-native")
+            },
+        }
+
+        load_end = load_avg()
+        clang_version = cmd_version([clang, "--version"])
+        anlangc_version = cmd_version([str(ANLANGC), "--version"])
+        try:
+            git_head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(ROOT),
+                                      stdout=subprocess.PIPE,
+                                      stderr=subprocess.DEVNULL,
+                                      timeout=10).stdout.decode().strip()
+        except Exception:
+            git_head = None
+        cpu_model = None
+        try:
+            for ln in Path("/proc/cpuinfo").read_text().splitlines():
+                if ln.startswith("model name"):
+                    cpu_model = ln.split(":", 1)[1].strip()
+                    break
+        except Exception:
+            pass
+        wm_result = {
+            "method": {
+                "harness": "tests/bench/bench_evidence.py --writer-mutable",
+                "manifest": str(Path(args.manifest).resolve().relative_to(ROOT))
+                            if Path(args.manifest).resolve().is_relative_to(ROOT)
+                            else args.manifest,
+                "host": platform.platform(), "cpu_model": cpu_model,
+                "logical_cpus": os.cpu_count(),
+                "python": platform.python_version(),
+                "pinned_cpu": pin[1] if pin else None,
+                "taskset": bool(pin),
+                "passes": args.passes, "rounds_per_pass": args.rounds,
+                "total_round_samples_per_config": args.passes * args.rounds,
+                "order": "alternating configuration order per pass (reversed on odd passes)",
+                "percentile_method": "linear interpolation over sorted per-round samples ((n-1)*p/100)",
+                "load_avg_start": load_start, "load_avg_end": load_end,
+                "git_head": git_head,
+                "clang": clang, "clang_version": clang_version,
+                "anlangc": str(ANLANGC), "anlangc_version": anlangc_version,
+                "std": str(STD), "yyjson_source": str(yy_src),
+                "rlimit_as_soft": resource.getrlimit(resource.RLIMIT_AS)[0],
+                "library_sha256": lib_hashes,
+                "build_commands": {
+                    "anjson_capi_baseline": "anlangc build --shared src/capi.anl -o build/libanjson.so",
+                    "anjson_capi_native": "anlangc build --shared --cpu native src/capi.anl -o build/libanjson_native.so",
+                    "anjson_driver": "clang -std=c11 -O3 -march=native -Iinclude -Itests/bench/evidence tests/bench/evidence/bench_evidence_anjson.c -Lbuild -lanjson -lm",
+                    "yyjson_native": "clang -std=c11 -O3 -march=native -I<yyjson/src> -Itests/bench/evidence tests/bench/evidence/bench_evidence_yyjson.c <yyjson/src>/yyjson.c -lm",
+                },
+                "workloads": {
+                    "doc_write_compact":
+                        "parse + anjson_doc_write(flags=0) vs parse + yyjson_write(flags=0); "
+                        "parse and write timed separately; output length/FNV checked each round",
+                    "doc_write_pretty":
+                        "parse + anjson_doc_write(ANJSON_WRITE_PRETTY_TWO_SPACES) vs "
+                        "parse + yyjson_write(YYJSON_WRITE_PRETTY_TWO_SPACES); "
+                        "parse and write timed separately; output checked each round",
+                    "mut_parse_modify":
+                        "parse into mutable DOM (anjson_mut_parse vs yyjson_read + "
+                        "yyjson_doc_mut_copy) + identical modify probe (add nested object "
+                        "with int/string/array, array set/insert/remove) + write compact + free",
+                    "mut_build":
+                        "construct synthetic 50-key mixed-type object, modify it, serialize "
+                        "compact, free; same operations in anjson_mut_* and yyjson_mut_*",
+                },
+                "iters": {spec["id"]: {"iters": spec["bench"]["iters"],
+                                       "warmup": spec["bench"]["warmup"]}
+                          for spec, _ in selected},
+                "mutable_build_iters": {"iters": mb_iters, "warmup": mb_warm},
+            },
+            **wm_out,
+            "skipped_corpora": skipped_corpora,
+            "anomalies": wm_anomalies,
+            "limitations": [
+                "Representative conclusions use only category=standard/representative corpora.",
+                "anjson mutable parse constructs the mutable DOM from its parsed document; "
+                "yyjson reads an immutable document and calls yyjson_doc_mut_copy, because "
+                "yyjson has no direct mutable parse entry point.",
+                "mut_parse_modify appends a deterministic probe subtree to the root so both "
+                "libraries perform identical API calls; object put ordering semantics differ "
+                "between libraries for existing keys, so existing keys are not replaced.",
+                "Output bytes/FNV are compared across backends for every workload and must be equal.",
+                "Python driver additionally reads/writes files and parses integers; system noise "
+                "and host background load affect absolute timings; raw rounds are recorded.",
+            ],
+        }
+        json_out = Path(args.json_out)
+        json_out.parent.mkdir(parents=True, exist_ok=True)
+        json_out.write_text(json.dumps(wm_result, indent=2) + "\n")
+        csv_out = Path(args.csv_out)
+        csv_out.parent.mkdir(parents=True, exist_ok=True)
+        with open(csv_out, "w", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=CSV_FIELDS)
+            w.writeheader()
+            for row in wm_csv:
+                w.writerow(row)
+        print(f"\nwrote {json_out} ({json_out.stat().st_size} bytes) and "
+              f"{csv_out} ({len(wm_csv)} rows)")
+        print(f"anomalies: {len(wm_anomalies)}")
+        if wm_anomalies:
+            print("first anomalies:", json.dumps(wm_anomalies[:10], indent=2))
+        shutil.rmtree(tmp, ignore_errors=True)
+        return
 
     # ---- Turn manifest queries into per-corpus query TSV files ----
     qfiles = {}
