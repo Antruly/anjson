@@ -3175,15 +3175,6 @@
     (if (le h (const i64 0)) (do (return (const unit))) (do))
     (let data (vec.data_addr_u32 h))
     (if (eq data (const u64 0)) (do (return (const unit))) (do))
-    (let cv (vec.new_u32 (const u64 160)))
-    (if (gt cv (const i64 0))
-      (do
-        (let cd (vec.data_addr_u32 cv))
-        (call raw_store_u32 cd (const u32 0))
-        (call raw_store_u32 (add data (const u64 40)) (cast wrap u32 cv))
-        (call raw_store_u32 (add data (const u64 44))
-              (cast wrap u32 (shr (cast wrap u64 cv) (const u64 32)))))
-      (do))
     (let capw (cast wrap u64 (vec.capacity_u32 h)))
     (let w (add (const u64 12) (shl (shr (sub capw (const u64 12)) (const u64 2)) (const u64 2))))
     (if (ge w (const u64 16777216)) (do (return (const unit))) (do))
@@ -3329,6 +3320,10 @@
     (let vo (call validate s))
     (if (eq vo (const i64 0)) (do (set vo (const i64 1))) (do))
     (return (make doc_result err (field offset vo))))
+
+  (fn dom_data_addr
+    (params (h i64)) (ret u64) (effects alloc)
+    (return (vec.data_addr_u32 h)))
 
   (fn valid_handle_native
     (params (h i64)) (ret bool) (effects alloc)
@@ -3623,6 +3618,111 @@
     (let p (ptr.from_u64 u32 addr))
     (return (ptr.load p)))
 
+  (fn ptr_u16_raw
+    (private)
+    (inline)
+    (params (addr u64)) (ret u32) (effects alloc) (safety unsafe)
+    (let p (ptr.from_u64 u16 addr))
+    (return (cast wrap u32 (ptr.load p))))
+
+  (fn ptr_u64_raw
+    (private)
+    (inline)
+    (params (addr u64)) (ret u64) (effects alloc) (safety unsafe)
+    (let p (ptr.from_u64 u64 addr))
+    (return (ptr.load p)))
+
+  (fn load_p_le_u64
+    (private)
+    (inline)
+    (params (paddr u64) (off u64) (n u64) (plen u64))
+    (ret u64) (effects alloc) (safety unsafe)
+    (if (eq n (const u64 0)) (do (return (const u64 0))) (do))
+    (if (le (add off (const u64 8)) plen)
+      (do
+        (let v8 (call ptr_u64_raw (add paddr off)))
+        (if (eq n (const u64 8))
+          (do (return v8))
+          (do
+            (let mask8 (sub (shl (const u64 1) (mul n (const u64 8))) (const u64 1)))
+            (return (band v8 mask8)))))
+      (do))
+    (let v (const u64 0))
+    (let o (const u64 0))
+    (let sh (const u64 0))
+    (if (ge n (const u64 4))
+      (do
+        (set v (cast wrap u64 (call ptr_u32_raw (add paddr off))))
+        (set o (const u64 4))
+        (set sh (const u64 32)))
+      (do))
+    (if (ge (sub n o) (const u64 2))
+      (do
+        (set v (bor v (shl (cast wrap u64 (call ptr_u16_raw (add paddr (add off o)))) sh)))
+        (set o (add o (const u64 2)))
+        (set sh (add sh (const u64 16))))
+      (do))
+    (if (gt (sub n o) (const u64 0))
+      (do
+        (set v (bor v (shl (cast wrap u64 (call ptr_u8_raw (add paddr (add off o)))) sh))))
+      (do))
+    (return v))
+
+  (fn load_src_le_u64
+    (private)
+    (inline)
+    (params (src string) (off u64) (n u64) (srclen u64))
+    (ret u64) (effects alloc)
+    (if (eq n (const u64 0)) (do (return (const u64 0))) (do))
+    (if (le (add off (const u64 8)) srclen)
+      (do
+        (let v8 (str.load_u64_le_unchecked src off))
+        (if (eq n (const u64 8))
+          (do (return v8))
+          (do
+            (let mask8 (sub (shl (const u64 1) (mul n (const u64 8))) (const u64 1)))
+            (return (band v8 mask8)))))
+      (do))
+    (let v (const u64 0))
+    (let o (const u64 0))
+    (let sh (const u64 0))
+    (if (ge n (const u64 4))
+      (do
+        (set v (cast wrap u64 (str.load_u32_le_unchecked src off)))
+        (set o (const u64 4))
+        (set sh (const u64 32)))
+      (do))
+    (if (ge (sub n o) (const u64 2))
+      (do
+        (set v (bor v (shl (cast wrap u64 (str.load_u16_le_unchecked src (add off o))) sh)))
+        (set o (add o (const u64 2)))
+        (set sh (add sh (const u64 16))))
+      (do))
+    (if (gt (sub n o) (const u64 0))
+      (do
+        (set v (bor v (shl (cast wrap u64 (str.byte_at_unchecked src (add off o))) sh))))
+      (do))
+    (return v))
+
+  (fn seg_eq_src_p
+    (private)
+    (inline)
+    (params (src string) (srclen u64) (koff u64) (paddr u64)
+            (poff u64) (len u64) (plen u64))
+    (ret bool) (effects alloc) (safety unsafe)
+    (let i (const u64 0))
+    (let rem len)
+    (while (ge rem (const u64 8)) (do
+      (if (ne (call ptr_u64_raw (add paddr (add poff i)))
+              (str.load_u64_le_unchecked src (add koff i)))
+        (do (return (const bool false))) (do))
+      (set i (add i (const u64 8)))
+      (set rem (sub rem (const u64 8)))))
+    (if (eq rem (const u64 0)) (do (return (const bool true))) (do))
+    (let a (call load_p_le_u64 paddr (add poff i) rem plen))
+    (let b (call load_src_le_u64 src (add koff i) rem srclen))
+    (return (eq a b)))
+
   (fn ptr_u64_aligned
     (private)
     (inline)
@@ -3758,70 +3858,40 @@
     (inline)
     (params (cdata u64) (depth u64) (paddr u64) (plen u64) (pos u64))
     (ret i64) (effects alloc) (safety unsafe)
-    (if (ge depth (const u64 16)) (do (return (const i64 -1))) (do))
+    (if (ge depth (const u64 8)) (do (return (const i64 -1))) (do))
     (if (ge depth (cast wrap u64 (call raw_load_u32 cdata)))
       (do (return (const i64 -1))) (do))
     (let eb (add cdata (add (const u64 16) (shl depth (const u64 5)))))
     (let elen (cast wrap u64 (call raw_load_u32 (add eb (const u64 4)))))
     (if (or (eq elen (const u64 0)) (gt elen (const u64 16)))
       (do (return (const i64 -1))) (do))
-    (let rem (sub plen pos))
-    (if (gt elen rem) (do (return (const i64 -1))) (do))
+    (if (gt elen (sub plen pos)) (do (return (const i64 -1))) (do))
     (if (lt (add pos elen) plen)
       (do
         (if (ne (call ptr_u8_raw (add paddr (add pos elen))) (const u32 47))
           (do (return (const i64 -1))) (do)))
       (do))
-    (let elo (call raw_load_u64 (add eb (const u64 8))))
+    (let lo (call raw_load_u64 (add eb (const u64 8))))
     (if (le elen (const u64 8))
       (do
-        (let lomask (if (eq elen (const u64 8))
-                        (const u64 18446744073709551615)
-                        (sub (shl (const u64 1) (mul elen (const u64 8))) (const u64 1))))
-        (if (ge rem (const u64 8))
+        (if (le (add pos (const u64 8)) plen)
           (do
-            (if (ne (band (bxor (call raw_load_u64 (add paddr pos)) elo) lomask)
-                    (const u64 0))
-              (do (return (const i64 -1))) (do)))
+            (let v8 (call ptr_u64_raw (add paddr pos)))
+            (if (eq elen (const u64 8))
+              (do
+                (if (ne v8 lo) (do (return (const i64 -1))) (do)))
+              (do
+                (let mask (sub (shl (const u64 1) (mul elen (const u64 8))) (const u64 1)))
+                (if (ne (band v8 mask) lo) (do (return (const i64 -1))) (do)))))
           (do
-            (let jf (const u64 0))
-            (while (lt jf elen) (do
-              (if (ne (cast wrap u64 (band (cast wrap u32 (call ptr_u8_raw (add paddr (add pos jf)))) (const u32 255)))
-                      (band (shr elo (mul jf (const u64 8))) (const u64 255)))
-                (do (return (const i64 -1))) (do))
-              (set jf (add jf (const u64 1))))))))
+            (if (ne (call load_p_le_u64 paddr pos elen plen) lo)
+              (do (return (const i64 -1))) (do)))))
       (do
-        (let ehi (call raw_load_u64 (add eb (const u64 16))))
-        (let himask (if (eq elen (const u64 16))
-                        (const u64 18446744073709551615)
-                        (sub (shl (const u64 1) (mul (sub elen (const u64 8)) (const u64 8))) (const u64 1))))
-        (if (ge rem (const u64 16))
-          (do
-            (if (ne (bxor (call raw_load_u64 (add paddr pos)) elo) (const u64 0))
-              (do (return (const i64 -1))) (do))
-            (if (ne (band (bxor (call raw_load_u64 (add paddr (add pos (const u64 8)))) ehi) himask)
-                    (const u64 0))
-              (do (return (const i64 -1))) (do)))
-          (do
-            (if (ge rem (const u64 8))
-              (do
-                (if (ne (bxor (call raw_load_u64 (add paddr pos)) elo) (const u64 0))
-                  (do (return (const i64 -1))) (do)))
-              (do
-                (let j8 (const u64 0))
-                (while (lt j8 (const u64 8)) (do
-                  (if (ne (cast wrap u64 (band (cast wrap u32 (call ptr_u8_raw (add paddr (add pos j8)))) (const u32 255)))
-                          (band (shr elo (mul j8 (const u64 8))) (const u64 255)))
-                    (do (return (const i64 -1))) (do))
-                  (set j8 (add j8 (const u64 1)))))))
-            (let jj (const u64 8))
-            (let lim (select (lt rem (const u64 16)) rem (const u64 16)))
-            (while (lt jj lim) (do
-              (if (ne (cast wrap u64 (band (cast wrap u32 (call ptr_u8_raw (add paddr (add pos jj)))) (const u32 255)))
-                      (band (shr ehi (mul (sub jj (const u64 8)) (const u64 8))) (const u64 255)))
-                (do (return (const i64 -1))) (do))
-              (set jj (add jj (const u64 1)))))))
-      ))
+        (let hi (call raw_load_u64 (add eb (const u64 16))))
+        (if (ne (call ptr_u64_raw (add paddr pos)) lo)
+          (do (return (const i64 -1))) (do))
+        (if (ne (call ptr_u64_raw (add paddr (add pos (sub elen (const u64 8))))) hi)
+          (do (return (const i64 -1))) (do))))
     (return (cast wrap i64
               (bor (cast wrap u64 (call raw_load_u32 eb)) (shl elen (const u64 32))))))
 
@@ -3831,55 +3901,33 @@
     (params (cdata u64) (depth u64) (node i64) (paddr u64) (plen u64)
             (seg_start u64) (seg_len u64))
     (ret unit) (effects alloc) (safety unsafe)
-    (if (or (ge depth (const u64 16)) (gt seg_len (const u64 16)))
+    (if (or (ge depth (const u64 8))
+            (or (eq seg_len (const u64 0)) (gt seg_len (const u64 16))))
       (do (return (const unit))) (do))
     (let eb (add cdata (add (const u64 16) (shl depth (const u64 5)))))
     (call raw_store_u32 eb (cast wrap u32 node))
     (call raw_store_u32 (add eb (const u64 4)) (cast wrap u32 seg_len))
-    (let rem (sub plen seg_start))
-    (let lo (const u64 0))
-    (let hi (const u64 0))
-    (if (ge rem (const u64 8))
-      (do (set lo (call raw_load_u64 (add paddr seg_start))))
+    (if (le seg_len (const u64 8))
       (do
-        (let lim (select (lt seg_len (const u64 8)) seg_len (const u64 8)))
-        (let j (const u64 0))
-        (while (lt j lim) (do
-          (set lo (bor lo (shl (cast wrap u64 (call ptr_u8_raw (add paddr (add seg_start j))))
-                               (mul j (const u64 8)))))
-          (set j (add j (const u64 1)))))))
-    (call raw_store_u64 (add eb (const u64 8)) lo)
-    (if (gt seg_len (const u64 8))
+        (call raw_store_u64 (add eb (const u64 8))
+              (call load_p_le_u64 paddr seg_start seg_len plen)))
       (do
-        (if (ge rem (const u64 16))
-          (do (set hi (call raw_load_u64 (add paddr (add seg_start (const u64 8))))))
-          (do
-            (let j2 (const u64 8))
-            (while (lt j2 seg_len) (do
-              (set hi (bor hi (shl (cast wrap u64 (call ptr_u8_raw (add paddr (add seg_start j2))))
-                                   (mul (sub j2 (const u64 8)) (const u64 8)))))
-              (set j2 (add j2 (const u64 1)))))))
-        (call raw_store_u64 (add eb (const u64 16)) hi))
-      (do))
+        (call raw_store_u64 (add eb (const u64 8))
+              (call ptr_u64_raw (add paddr seg_start)))
+        (call raw_store_u64 (add eb (const u64 16))
+              (call ptr_u64_raw (add paddr (add seg_start (sub seg_len (const u64 8))))))))
     (call raw_store_u32 cdata (cast wrap u32 (add depth (const u64 1))))
     (return (const unit)))
 
-  (fn ptr_u64_raw
-    (private)
-    (inline)
-    (params (addr u64)) (ret u64) (effects alloc) (safety unsafe)
-    (let p (ptr.from_u64 u64 addr))
-    (return (ptr.load p)))
-
   (fn path_key_matches_p
     (private)
-    (params (src string) (h i64) (koff u32) (paddr u64) (plen u64)
+    (params (src string) (data u64) (koff u32) (paddr u64) (plen u64)
             (seg_start u64) (seg_len u64))
     (ret bool) (effects alloc) (safety unsafe)
     (if (ne (band koff (const u32 2147483648)) (const u32 0))
       (do
-        (let klo (vec.get_u32 h (const u64 1) (const u32 0)))
-        (let khi (vec.get_u32 h (const u64 2) (const u32 0)))
+        (let klo (call ptr_u32_raw (add data (const u64 4))))
+        (let khi (call ptr_u32_raw (add data (const u64 8))))
         (let ksh (cast wrap i64 (bor (cast wrap u64 klo)
                                      (shl (cast wrap u64 khi) (const u64 32)))))
         (if (le ksh (const i64 0)) (do (return (const bool false))) (do))
@@ -3889,25 +3937,20 @@
         (let ksbase (vec.data_addr_u32 ksh))
         (let ki (const u64 0))
         (while (lt ki seg_len) (do
-          (let kpvb (call ptr_u32_raw (add ksbase (shl (add kbase ki) (const u64 2)))))
-          (let ppvb (call ptr_u8_raw (add paddr (add seg_start ki))))
-          (if (ne (band kpvb (const u32 255)) ppvb)
+          (if (ne (band (call ptr_u32_raw (add ksbase (shl (add kbase ki) (const u64 2))))
+                        (const u32 255))
+                  (call ptr_u8_raw (add paddr (add seg_start ki))))
             (do (return (const bool false))) (do))
           (set ki (add ki (const u64 1)))))
         (return (const bool true)))
       (do))
     (let ko (cast wrap u64 koff))
+    (let srclen (str.len src))
     (let qpos (add ko seg_len))
-    (if (ge qpos (str.len src)) (do (return (const bool false))) (do))
+    (if (ge qpos srclen) (do (return (const bool false))) (do))
     (if (ne (cast wrap u32 (str.byte_at_unchecked src qpos)) (const u32 34))
       (do (return (const bool false))) (do))
-    (let bi (const u64 0))
-    (while (lt bi seg_len) (do
-      (if (ne (call ptr_u8_raw (add paddr (add seg_start bi)))
-              (cast wrap u32 (str.byte_at_unchecked src (add ko bi))))
-        (do (return (const bool false))) (do))
-      (set bi (add bi (const u64 1)))))
-    (return (const bool true)))
+    (return (call seg_eq_src_p src srclen ko paddr seg_start seg_len plen)))
 
   (fn next_slash_p
     (private)
@@ -3929,6 +3972,19 @@
           (return (add i (cast wrap u64 (shr (cast wrap u64 (bit.ctz_u64 m)) (const u64 3))))))
         (do))
       (set i (add i (const u64 8)))))
+    (if (le (add i (const u64 4)) plen)
+      (do
+        (let w4 (call ptr_u32_raw (add paddr i)))
+        (let y4 (bxor w4 (const u32 791621423)))
+        (let m4 (band (band (sub y4 (const u32 16843009))
+                            (bxor y4 (const u32 4294967295)))
+                      (const u32 2155905152)))
+        (if (ne m4 (const u32 0))
+          (do
+            (return (add i (cast wrap u64 (shr (bit.ctz_u32 m4) (const u32 3))))))
+          (do))
+        (set i (add i (const u64 4))))
+      (do))
     (while (lt i plen) (do
       (let c (call ptr_u8_raw (add paddr i)))
       (if (eq c (const u32 47)) (do (return i)) (do))
@@ -3967,52 +4023,125 @@
 
   (fn find_member_p
     (private)
-    (params (src string) (srclen u64) (h i64) (nbase u64) (obj_idx i64)
+    (params (src string) (srclen u64) (data u64) (nbase u64) (obj_idx i64)
             (paddr u64) (plen u64) (seg_start u64) (seg_len u64))
     (ret i64) (effects alloc) (safety unsafe)
     (let na (add nbase (shl (cast wrap u64 obj_idx) (const u64 4))))
     (let cnt (cast wrap u64 (call ptr_u32_raw (add na (const u64 12)))))
     (let kk (const u64 0))
     (let caddr (add nbase (shl (cast wrap u64 (add obj_idx (const i64 1))) (const u64 4))))
-    (let nw (const u64 0))
-    (let nkf (const u32 0))
-    (let koff (const u32 0))
-    (let pseg (add paddr seg_start))
-    (while (lt kk cnt) (do
-      (set nw (call ptr_u64_aligned caddr))
-      (set nkf (cast wrap u32 nw))
-      (set koff (cast wrap u32 (shr nw (const u64 32))))
-      (if (ne (band nkf (const u32 64)) (const u32 0))
-        (do
-          (if (eq (cast wrap u64 (shr nkf (const u32 8))) seg_len)
+    (if (le seg_len (const u64 16))
+      (do
+        (let wantf (bor (shl (cast wrap u32 seg_len) (const u32 8)) (const u32 64)))
+        (let m8 (const u64 18446744073709551615))
+        (if (lt seg_len (const u64 8))
+          (do
+            (set m8 (sub (shl (const u64 1) (mul seg_len (const u64 8))) (const u64 1))))
+          (do))
+        (let path_has8 (le (add seg_start (const u64 8)) plen))
+        (let nw1 (const u64 0))
+        (let kf1 (const u32 0))
+        (let koff1 (const u64 0))
+        (while (lt kk cnt) (do
+          (set nw1 (call ptr_u64_raw caddr))
+          (set kf1 (cast wrap u32 nw1))
+          (if (eq (band kf1 (const u32 4294967104)) wantf)
             (do
-              (if (call path_eq_seg_p src srclen (cast wrap u64 koff) pseg (const u64 0) seg_len)
-                (do (return (cast wrap i64 (shr (sub caddr nbase) (const u64 4))))) (do)))
-            (do)))
-        (do
-          (if (call path_key_matches_p src h koff paddr plen seg_start seg_len)
-            (do (return (cast wrap i64 (shr (sub caddr nbase) (const u64 4))))) (do))))
-      (if (eq (band nkf (const u32 6)) (const u32 6))
-        (do
-          (set caddr (add nbase (shl (cast wrap u64 (call ptr_u32_raw (add caddr (const u64 8))))
-                                     (const u64 4)))))
-        (do (set caddr (add caddr (const u64 16)))))
-      (set kk (add kk (const u64 1)))))
-    (return (const i64 -1)))
+              (set koff1 (cast wrap u64 (shr nw1 (const u64 32))))
+              (if (le seg_len (const u64 8))
+                (do
+                  (if (lt seg_len (const u64 8))
+                    (do
+                      (if (and path_has8 (le (add koff1 (const u64 8)) srclen))
+                        (do
+                          (let a8 (call ptr_u64_raw (add paddr seg_start)))
+                          (let b8 (str.load_u64_le_unchecked src koff1))
+                          (if (eq (band a8 m8) (band b8 m8))
+                            (do (return (cast wrap i64 (shr (sub caddr nbase) (const u64 4))))) (do)))
+                        (do
+                          (if (eq (call load_p_le_u64 paddr seg_start seg_len plen)
+                                  (call load_src_le_u64 src koff1 seg_len srclen))
+                            (do (return (cast wrap i64 (shr (sub caddr nbase) (const u64 4))))) (do)))))
+                    (do
+                      (if (eq (call ptr_u64_raw (add paddr seg_start))
+                              (str.load_u64_le_unchecked src koff1))
+                        (do (return (cast wrap i64 (shr (sub caddr nbase) (const u64 4))))) (do)))))
+                (do
+                  (if (eq (call ptr_u64_raw (add paddr seg_start))
+                          (str.load_u64_le_unchecked src koff1))
+                    (do
+                      (if (eq (call ptr_u64_raw
+                                    (add paddr (add seg_start (sub seg_len (const u64 8)))))
+                              (str.load_u64_le_unchecked
+                                    src (add koff1 (sub seg_len (const u64 8)))))
+                        (do (return (cast wrap i64 (shr (sub caddr nbase) (const u64 4))))) (do)))
+                    (do)))))
+            (do
+              (if (eq (band kf1 (const u32 64)) (const u32 0))
+                (do
+                  (if (call path_key_matches_p src data (cast wrap u32 (shr nw1 (const u64 32)))
+                                                paddr plen seg_start seg_len)
+                    (do (return (cast wrap i64 (shr (sub caddr nbase) (const u64 4))))) (do)))
+                (do))))
+          (if (eq (band kf1 (const u32 6)) (const u32 6))
+            (do
+              (set caddr (add nbase (shl (cast wrap u64 (call ptr_u32_raw (add caddr (const u64 8))))
+                                         (const u64 4)))))
+            (do (set caddr (add caddr (const u64 16)))))
+          (set kk (add kk (const u64 1)))))
+        (return (const i64 -1)))
+      (do
+        (let nw2 (const u64 0))
+        (let kf2 (const u32 0))
+        (while (lt kk cnt) (do
+          (set nw2 (call ptr_u64_raw caddr))
+          (set kf2 (cast wrap u32 nw2))
+          (if (ne (band kf2 (const u32 64)) (const u32 0))
+            (do
+              (if (eq (cast wrap u64 (shr kf2 (const u32 8))) seg_len)
+                (do
+                  (if (call seg_eq_src_p src srclen (cast wrap u64 (shr nw2 (const u64 32)))
+                                         paddr seg_start seg_len plen)
+                    (do (return (cast wrap i64 (shr (sub caddr nbase) (const u64 4))))) (do)))
+                (do)))
+            (do
+              (if (call path_key_matches_p src data (cast wrap u32 (shr nw2 (const u64 32)))
+                                            paddr plen seg_start seg_len)
+                (do (return (cast wrap i64 (shr (sub caddr nbase) (const u64 4))))) (do))))
+          (if (eq (band kf2 (const u32 6)) (const u32 6))
+            (do
+              (set caddr (add nbase (shl (cast wrap u64 (call ptr_u32_raw (add caddr (const u64 8))))
+                                         (const u64 4)))))
+            (do (set caddr (add caddr (const u64 16)))))
+          (set kk (add kk (const u64 1)))))
+        (return (const i64 -1)))))
 
   (fn path_index_parse_p
     (private)
     (params (paddr u64) (start u64) (end u64))
     (ret u64) (effects alloc) (safety unsafe)
     (if (eq start end) (do (return (const u64 18446744073709551615))) (do))
+    (let slen (sub end start))
+    (if (le slen (const u64 9))
+      (do
+        (let idxs (const u64 0))
+        (let ks start)
+        (while (lt ks end) (do
+          (let pcf (call ptr_u8_raw (add paddr ks)))
+          (if (or (lt pcf (const u32 48)) (gt pcf (const u32 57)))
+            (do (return (const u64 18446744073709551615))) (do))
+          (set idxs (add (mul idxs (const u64 10)) (cast wrap u64 (sub pcf (const u32 48)))))
+          (set ks (add ks (const u64 1)))))
+        (return idxs))
+      (do))
     (let idx (const u64 0))
     (let over (const bool false))
     (let kk start)
     (while (lt kk end) (do
-      (let pc (call ptr_u8_raw (add paddr kk)))
-      (if (or (lt pc (const u32 48)) (gt pc (const u32 57)))
+      (let pcb (call ptr_u8_raw (add paddr kk)))
+      (if (or (lt pcb (const u32 48)) (gt pcb (const u32 57)))
         (do (return (const u64 18446744073709551615))) (do))
-      (let dig (cast wrap u64 (sub pc (const u32 48))))
+      (let dig (cast wrap u64 (sub pcb (const u32 48))))
       (if (not over)
         (do
           (if (or (gt idx (const u64 1844674407370955161))
@@ -4066,16 +4195,10 @@
       (set kk (add kk (const u64 1)))))
     (return child))
 
-  (fn resolve_path_p
-    (params (h i64) (paddr u64) (plen u64))
+  (fn resolve_data_cached_p
+    (params (data u64) (paddr u64) (plen u64) (caddr u64))
     (ret i64) (effects alloc) (safety unsafe)
-    (let cvh (const i64 0))
-    (let cdata (const u64 0))
-    (let hit (const i64 0))
-    (let data (vec.data_addr_u32 h))
     (if (eq data (const u64 0)) (do (return (const i64 -1))) (do))
-    (if (ne (call ptr_u32_raw data) (const u32 1245990733))
-      (do (return (const i64 -1))) (do))
     (let node (cast wrap i64 (call ptr_u32_raw (add data (const u64 16)))))
     (if (eq plen (const u64 0)) (do (return node)) (do))
     (let pid (cast wrap i64 (call ptr_u64_aligned (add data (const u64 24)))))
@@ -4083,33 +4206,71 @@
     (let src (str.pinned pid))
     (let srclen (str.len src))
     (let nbase (add data (const u64 48)))
-    (set cvh (cast wrap i64 (call ptr_u64_aligned (add data (const u64 40)))))
-    (if (gt cvh (const i64 0))
-      (do (set cdata (vec.data_addr_u32 cvh))) (do))
     (let pidx (const u64 0))
-    (let seg_start (const u64 0))
-    (let seg_end (const u64 0))
-    (let seg_len (const u64 0))
-    (let naddr (const u64 0))
-    (let kf (const u32 0))
-    (let kind (const u32 0))
-    (let idxv (const u64 0))
-    (let pc (const u32 0))
     (let depth (const u64 0))
-    (let memo_ok (const bool true))
+    (let cache_ok (const bool true))
+    (let hit (const i64 -1))
+    (let seg_len (const u64 0))
+    (let seg_end (const u64 0))
+    (let seg_start (const u64 0))
+    (if (and (lt pidx plen) (eq (call ptr_u8_raw (add paddr pidx)) (const u32 47)))
+      (do
+        (set pidx (add pidx (const u64 1)))
+        (while (and (lt pidx plen)
+                    (eq (call ptr_u8_raw (add paddr pidx)) (const u32 47)))
+          (do (set pidx (add pidx (const u64 1)))))
+        (if (ge pidx plen) (do (return node)) (do)))
+      (do))
     (while (lt pidx plen) (do
-      (set pc (call ptr_u8_raw (add paddr pidx)))
-      (if (eq pc (const u32 47))
-        (do
-          (set pidx (add pidx (const u64 1)))
-          (while (and (lt pidx plen)
-                      (eq (call ptr_u8_raw (add paddr pidx)) (const u32 47)))
-            (do (set pidx (add pidx (const u64 1)))))
-          (if (ge pidx plen) (do (break)) (do)))
-        (do))
+      (set seg_start pidx)
+      (set seg_len (const u64 0))
+      (set seg_end (const u64 0))
       (set hit (const i64 -1))
-      (if (and (gt cdata (const u64 0)) memo_ok)
-        (do (set hit (call memo_try_p cdata depth paddr plen pidx)))
+      (if (and cache_ok (ne caddr (const u64 0)))
+        (do
+          (let curc (cast wrap u64 (call raw_load_u32 caddr)))
+          (if (lt depth curc)
+            (do
+              (let eb (add caddr (add (const u64 8) (shl depth (const u64 5)))))
+              (let elen (cast wrap u64 (call raw_load_u32 (add eb (const u64 4)))))
+              (if (le elen (sub plen pidx))
+                (do
+                  (if (or (ge (add pidx elen) plen)
+                          (eq (call ptr_u8_raw (add paddr (add pidx elen))) (const u32 47)))
+                    (do
+                      (let lo (call raw_load_u64 (add eb (const u64 8))))
+                      (if (le elen (const u64 8))
+                        (do
+                          (if (le (add pidx (const u64 8)) plen)
+                            (do
+                              (let v8 (call ptr_u64_raw (add paddr pidx)))
+                              (let msk (call raw_load_u64 (add eb (const u64 24))))
+                              (if (eq (band v8 msk) lo)
+                                (do
+                                  (set hit (cast wrap i64
+                                    (bor (cast wrap u64 (call raw_load_u32 eb))
+                                         (shl elen (const u64 32))))))
+                                (do)))
+                            (do
+                              (if (eq (call load_p_le_u64 paddr pidx elen plen) lo)
+                                (do
+                                  (set hit (cast wrap i64
+                                    (bor (cast wrap u64 (call raw_load_u32 eb))
+                                         (shl elen (const u64 32))))))
+                                (do)))))
+                        (do
+                          (let hi (call raw_load_u64 (add eb (const u64 16))))
+                          (if (and (eq (call ptr_u64_raw (add paddr pidx)) lo)
+                                   (eq (call ptr_u64_raw
+                                         (add paddr (add pidx (sub elen (const u64 8))))) hi))
+                            (do
+                              (set hit (cast wrap i64
+                                (bor (cast wrap u64 (call raw_load_u32 eb))
+                                     (shl elen (const u64 32))))))
+                            (do)))))
+                    (do)))
+                (do)))
+            (do)))
         (do))
       (if (ge hit (const i64 0))
         (do
@@ -4117,40 +4278,96 @@
           (set seg_end (add pidx seg_len))
           (set node (cast wrap i64 (band (cast wrap u64 hit) (const u64 4294967295)))))
         (do
-          (set memo_ok (const bool false))
-          (set seg_start pidx)
+          (set cache_ok (const bool false))
+          (if (ne caddr (const u64 0))
+            (do
+              (if (gt (cast wrap u64 (call raw_load_u32 caddr)) depth)
+                (do (call raw_store_u32 caddr (cast wrap u32 depth)))
+                (do)))
+            (do))
           (set seg_end (call next_slash_p paddr pidx plen))
           (set seg_len (sub seg_end seg_start))
-          (set naddr (add nbase (shl (cast wrap u64 node) (const u64 4))))
-          (set kf (call ptr_u32_raw naddr))
-          (set kind (band kf (const u32 7)))
+          (let naddr (add nbase (shl (cast wrap u64 node) (const u64 4))))
+          (let kf (call ptr_u32_raw naddr))
+          (let kind (band kf (const u32 7)))
           (if (eq kind (const u32 7))
             (do
-              (set node (call find_member_p src srclen h nbase node paddr plen seg_start seg_len))
+              (set node (call find_member_p src srclen data nbase node paddr plen seg_start seg_len))
               (if (lt node (const i64 0)) (do (return (const i64 -1))) (do)))
-            (do))
-          (if (eq kind (const u32 6))
             (do
-              (set idxv (call path_index_parse_p paddr seg_start seg_end))
-              (if (eq idxv (const u64 18446744073709551615))
-                (do (return (const i64 -1))) (do))
-              (set node (call array_child_p nbase node idxv))
-              (if (lt node (const i64 0)) (do (return (const i64 -1))) (do)))
-            (do))
-          (if (and (ne kind (const u32 7)) (ne kind (const u32 6)))
-            (do (return (const i64 -1))) (do))
-          (if (gt cdata (const u64 0))
+              (if (eq kind (const u32 6))
+                (do
+                  (let idxv (call path_index_parse_p paddr seg_start seg_end))
+                  (if (eq idxv (const u64 18446744073709551615))
+                    (do (return (const i64 -1))) (do))
+                  (set node (call array_child_p nbase node idxv))
+                  (if (lt node (const i64 0)) (do (return (const i64 -1))) (do)))
+                (do (return (const i64 -1))))))
+          (if (ne caddr (const u64 0))
             (do
-              (let mnk (band (call ptr_u32_raw (add nbase (shl (cast wrap u64 node) (const u64 4))))
-                             (const u32 7)))
-              (if (or (lt seg_end plen)
-                      (or (eq mnk (const u32 6)) (eq mnk (const u32 7))))
-                (do (call memo_put_p cdata depth node paddr plen seg_start seg_len))
+              (if (lt depth (const u64 8))
+                (do
+                  (if (and (gt seg_len (const u64 0)) (le seg_len (const u64 16)))
+                    (do
+                      (if (or (lt seg_end plen)
+                              (eq (band (call ptr_u32_raw
+                                         (add nbase (shl (cast wrap u64 node) (const u64 4))))
+                                         (const u32 6))
+                                  (const u32 6)))
+                        (do
+                          (let eb2 (add caddr (add (const u64 8) (shl depth (const u64 5)))))
+                          (call raw_store_u32 eb2 (cast wrap u32 node))
+                          (call raw_store_u32 (add eb2 (const u64 4)) (cast wrap u32 seg_len))
+                          (if (le seg_len (const u64 8))
+                            (do
+                              (let msk2 (if (eq seg_len (const u64 8))
+                                            (const u64 18446744073709551615)
+                                            (sub (shl (const u64 1) (mul seg_len (const u64 8)))
+                                                 (const u64 1))))
+                              (call raw_store_u64 (add eb2 (const u64 24)) msk2)
+                              (if (and (le (add seg_start (const u64 8)) plen)
+                                       (ne caddr (const u64 0)))
+                                (do
+                                  (let v8b (call ptr_u64_raw (add paddr seg_start)))
+                                  (call raw_store_u64 (add eb2 (const u64 8))
+                                        (band v8b msk2)))
+                                (do
+                                  (call raw_store_u64 (add eb2 (const u64 8))
+                                        (call load_p_le_u64 paddr seg_start seg_len plen)))))
+                            (do
+                              (call raw_store_u64 (add eb2 (const u64 8))
+                                    (call ptr_u64_raw (add paddr seg_start)))
+                              (call raw_store_u64 (add eb2 (const u64 16))
+                                    (call ptr_u64_raw
+                                          (add paddr (add seg_start (sub seg_len (const u64 8))))))))
+                          (call raw_store_u32 caddr (cast wrap u32 (add depth (const u64 1)))))
+                        (do)))
+                    (do)))
                 (do)))
             (do))))
-      (set pidx seg_end)
+      (if (ge seg_end plen)
+        (do (set pidx plen))
+        (do
+          (set pidx (add seg_end (const u64 1)))
+          (while (and (lt pidx plen)
+                      (eq (call ptr_u8_raw (add paddr pidx)) (const u32 47)))
+            (do (set pidx (add pidx (const u64 1)))))))
       (set depth (add depth (const u64 1)))))
     (return node))
+
+  (fn resolve_cached_path_p
+    (params (h i64) (paddr u64) (plen u64) (caddr u64))
+    (ret i64) (effects alloc) (safety unsafe)
+    (let data (vec.data_addr_u32 h))
+    (if (eq data (const u64 0)) (do (return (const i64 -1))) (do))
+    (if (ne (call ptr_u32_raw data) (const u32 1245990733))
+      (do (return (const i64 -1))) (do))
+    (return (call resolve_data_cached_p data paddr plen caddr)))
+
+  (fn resolve_path_p
+    (params (h i64) (paddr u64) (plen u64))
+    (ret i64) (effects alloc) (safety unsafe)
+    (return (call resolve_cached_path_p h paddr plen (const u64 0))))
 
   (fn node_valid_at
     (private)
