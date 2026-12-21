@@ -51,7 +51,10 @@ anjson 在单个无依赖 AnLang 模块 `src/anjson.anl` 中实现了完整的�
   `yyjson_mut_write` 的字节一致性已在标准与证据语料、随机小数与浮点边界上校验；
   见 [`docs/C_API.md`](docs/C_API.md)。
 - **JSON Pointer**：`pointer_escape`、`pointer_unescape_or`、`pointer_join_or`
-  实现 RFC 6901 令牌处理与严格 fallback 语义。
+  实现 RFC 6901 令牌处理与严格 fallback 语义。C ABI 另提供只读 DOM 访问
+  （`anjson_doc_root`、`anjson_obj_getn`、`anjson_arr_get`、类型化 getter、字符串
+  复制）、栈上对象/数组迭代器与 RFC 6901 `anjson_ptr_get`（带每文档指针/查找缓存），
+  见 [`docs/C_API.md`](docs/C_API.md)。
 - **语义一致性门禁**：`tests/json_native_parity.py` 对完整 113 用例、2000/10000 层
   嵌套、1000 次 parse/free 复用（含 ASan 泄漏检查）逐字节比较原生二进制与参考解释器。
 
@@ -129,8 +132,9 @@ JSON_LIBS_DIR ?= /home/zwy/projects/anjson-refs
 ## C ABI / 其他语言调用
 
 `make lib` 使用 `anlangc build --shared` 构建 `build/libanjson.so`。
-`src/capi.anl`（`(module anjson.capi)`）导出 40 个 C 符号（12 个解析/查询/校验/
-minify + 28 个 builder/写入器），声明见
+`src/capi.anl`（`(module anjson.capi)`）导出 72 个公开 C 符号（12 个解析/查询/校验/
+minify + 28 个 builder/写入器 + 32 个 DOM 访问/迭代/Pointer；另有 3 个内部
+`anjson__*` 辅助符号供头文件内联路径使用），声明见
 [`include/anjson.h`](include/anjson.h)，完整参考见
 [`docs/C_API.md`](docs/C_API.md)，builder 与 HttpArena 基准见
 [`docs/JSON_BUILDER.md`](docs/JSON_BUILDER.md)。工具链需包含 `build --shared` 与原始内存桥接
@@ -305,10 +309,10 @@ parse+free、AnLang 直连、INSITU/pool、RSS、checksum 与限制详见 VALIDA
 Pre-1.0，仍在开发中。在 Linux x86_64 与固定 AnLang 工具链快照下全部套件通过：
 113 用例原生/解释器一致性（`deep=2000/10000`、`reuse=1000`、ASan 泄漏检查）、转义/
 查询路径/写入/反转义/JSON Pointer smoke、C ABI 的 ctypes/C11 smoke
-（`make capi-test`）、JSON builder 的 ctypes/C11 smoke（`make builder-test`）、
+（`make capi-test`，含内联与 `ANJSON_NO_FAST_INLINE` 纯 ABI 两种 C11 构建）、JSON builder 的 ctypes/C11 smoke（`make builder-test`）、
 解析 DOM 写入器 ctypes/C11 smoke 与 42 项语料 parity（`make doc-writer-test`）、
-可变 DOM ctypes/C11 smoke 与 C11 yyjson_mut 差分校验（`make mutable-test`、
-`make mutable-diff-test`）、
+可变 DOM ctypes/C11 smoke 与 C11 yyjson_mut 差分校验（`make mutable-test`、`make mutable-diff-test`）、
+DOM 访问/JSON Pointer 的 yyjson 对照（`make dom-access-parity`，234 条路径：195 条语料路径 + 39 条边界路径）、
 yyjson 兼容子集 C11 smoke（`make yyjson-compat-test`）、
 JSONTestSuite 一致性（318 文件：95 `y_`、188 `n_`、35 `i_`；
 `y_`/`n_` 全部通过，318/318 与原生 AnLang 模块一致，记录运行中 `i_` 与 yyjson 默认
