@@ -104,13 +104,21 @@ Bit positions match yyjson 0.13.0 for the supported subset. All flags except
 | `ANJSON_READ_ALLOW_INVALID_UNICODE` | `1<<6` | Allow invalid UTF-8 and unescaped control bytes inside strings (invalid escape sequences still fail) |
 | `ANJSON_READ_BIGNUM_AS_RAW` | `1<<7` | Numbers outside signed/unsigned 64-bit integer range or finite double range become `ANJSON_TYPE_RAW`; overridden by `NUMBER_AS_RAW` |
 | `ANJSON_READ_ALLOW_BOM` | `1<<8` | Skip one UTF-8 BOM at the start of input |
+| `ANJSON_READ_ALLOW_EXT_NUMBER` | `1<<9` | Allow extended numbers: hexadecimal `0x...`, leading `+`, leading/trailing decimal point (`.5`, `5.`, `5.e2`) |
+| `ANJSON_READ_ALLOW_EXT_ESCAPE` | `1<<10` | Allow extended string escapes: `\a`, `\v`, `\?`, `\e`, `\0`, `\'`, `\xNN`, line continuations and unknown escapes (backslash dropped); `\1`-`\9` still fail |
+| `ANJSON_READ_ALLOW_EXT_WHITESPACE` | `1<<11` | Allow VT/FF, U+2028/U+2029, NBSP, BOM and other Unicode Zs whitespace between tokens and in comments |
+| `ANJSON_READ_ALLOW_SINGLE_QUOTED_STR` | `1<<12` | Allow strings and keys enclosed in single quotes |
+| `ANJSON_READ_ALLOW_UNQUOTED_KEY` | `1<<13` | Allow unquoted object keys (identifier start/next, non-ASCII code points, `\u` escapes) |
+| `ANJSON_READ_ALLOW_UNESCAPED_CTRL` | `1<<14` | Allow unescaped U+0000..U+001F in strings except LF/CR |
 
-Unsupported flag bits (including yyjson's extended-number/escape/whitespace,
-single-quoted-string, unquoted-key, unescaped-control and composite JSON5
-flags at bits 9..14) are rejected with `ANJSON_ERR_INVALID_ARGUMENT` and
-`error->offset = 0`. New read-mode entry points accept inputs up to
-16,777,215 bytes; larger inputs return `ANJSON_ERR_INVALID_ARGUMENT` (existing
-`anjson_parse` keeps its >16 MB legacy path).
+`ANJSON_READ_JSON5` is the composite of bits 2, 3, 4 and 9..14 (trailing
+commas, comments, inf/nan and the six extension flags above). Unsupported
+flag bits (bit 15 and above) are rejected with
+`ANJSON_ERR_INVALID_ARGUMENT` and `error->offset = 0`. New read-mode entry
+points accept inputs up to 16,777,215 bytes; larger inputs return
+`ANJSON_ERR_INVALID_ARGUMENT` (existing `anjson_parse` keeps its >16 MB legacy
+path). The extension flags run through the in-place flag parser, which is
+correctness-tested against yyjson 0.13.0 rather than performance-tuned.
 
 ### `anjson_parse_error`
 
@@ -614,13 +622,15 @@ same-source benchmark comparison.
   entry points; there is no streaming parser, DOM iteration/mutation API,
   `add_json_from_doc` helper or allocator-callback interface in the C ABI yet.
   Builder serialization is compact only and rejects non-finite doubles.
-- Read flags cover bits 0..8 (INSITU through ALLOW_BOM). yyjson's extended
-  number/escape/whitespace, single-quoted string, unquoted key, unescaped
-  control and composite JSON5 flags (bits 9..14) are rejected as invalid
-  arguments. New read-mode entry points reject inputs larger than 16,777,215
-  bytes. Error status codes are anjson's negative `anjson_status` values rather
-  than yyjson's positive `yyjson_read_code` values, and error offsets are
-  1-based (parser-position based in flag modes).
+- Read flags cover bits 0..14 (INSITU through ALLOW_UNESCAPED_CTRL), matching
+  yyjson 0.13.0 positions; bits 15 and above are rejected as invalid arguments.
+  New read-mode entry points reject inputs larger than 16,777,215 bytes. Error
+  status codes are anjson's negative `anjson_status` values rather than
+  yyjson's positive `yyjson_read_code` values, and error offsets are 1-based
+  (parser-position based in flag modes; 321 of 3,240 differential pairs have a
+  position difference from yyjson, mostly malformed escape cases). There is no
+  allocator-callback API: external memory is provided as a fixed caller arena
+  through `anjson_pool_init`.
 - `anjson_pool_init` accepts only a caller-provided arena buffer (fixed memory,
   minimum 512 bytes); free/reset are O(1), but a pool document is invalidated by
   the next parse/reset on that pool and has no callback-based grow semantics.

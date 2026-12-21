@@ -48,13 +48,15 @@ AnLang module (`src/anjson.anl`):
   `pretty_or` use compact `bytes.*` buffers and SIMD chunk scans; `minify_or`
   returns whitespace-free input unchanged.
 - **Read modes (C ABI).** `anjson_parse_ex` supports yyjson-compatible read
-  flags bits 0..8 (INSITU, STOP_WHEN_DONE, trailing commas, comments,
-  inf/nan, NUMBER_AS_RAW, invalid unicode, BIGNUM_AS_RAW, BOM);
+  flags bits 0..14 (INSITU, STOP_WHEN_DONE, trailing commas, comments,
+  inf/nan, NUMBER_AS_RAW, invalid unicode, BIGNUM_AS_RAW, BOM, extended
+  numbers/escapes/whitespace, single-quoted strings, unquoted keys,
+  unescaped control and composite JSON5 flags);
   `anjson_parse_insitu` parses mutable input in place with NUL-terminated
   strings/unescaping matching yyjson INSITU; `anjson_pool_init/parse/reset/
   free/used` use a caller-provided fixed arena with O(1) free; `anjson_path_raw`
-  reads raw number tokens. See [`docs/C_API.md`](docs/C_API.md). JSON5/extended
-  flag bits 9..14 and allocator callbacks are not implemented.
+  reads raw number tokens. See [`docs/C_API.md`](docs/C_API.md). Mutable DOM,
+  DOM writers and allocator callbacks are not implemented.
 - **Native C JSON builder/writer.** `src/builder.anl` adds a streaming compact
   JSON builder (`anjson_builder_*` in the C ABI): objects/arrays, escaped
   keys/strings (embedded NUL, `\u00XX`/short escapes), full 64-bit integers,
@@ -350,8 +352,14 @@ tests (`make capi-test`), the JSON builder ctypes/C11 smoke tests
 `n_`, 35 `i_`; all `y_`/`n_` pass, 318/318 native AnLang consistency, 0 `i_`
 differences vs yyjson default in the recorded run), deep nesting 10k/100k
 arrays and objects, differential fuzz (2000 cases, seed 20261221, plus a
-200-case ASan batch; 0 crashes/consistency/free failures), and the benchmark
-harnesses including `make bench-corpora`.
+200-case ASan batch; 0 crashes/consistency/free failures), a 3,240-pair
+yyjson flag differential (0 acceptance/value differences across bits 0..14),
+and the benchmark harnesses including `make bench-corpora`.
+The latest INSITU/pool evidence round raw data is
+`results/evidence_insitu_pool_final.json/.csv` (EVIDENCE §11): on the 12
+representative corpora 0/12 pass all five insitu and 0/12 all five pool
+<=0.769x ratios; 34KB isolated free minimum is 47-51 ns vs 45.9 ns target and
+5MB default peak RSS is 12188 KB vs yyjson-default 11860 KB in that run.
 Known limitations and missing compiler primitives are discussed in
 [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) and
 [`docs/VALIDATION.md`](docs/VALIDATION.md).

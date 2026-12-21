@@ -39,12 +39,13 @@ anjson 在单个无依赖 AnLang 模块 `src/anjson.anl` 中实现了完整的�
 - **写入与格式化**：`escape`、`quote`、`unescape_or`、`minify_or`、`pretty_or` 使用
   紧凑 `bytes.*` 缓冲与 SIMD 分块扫描；无空白的 `minify_or` 直接返回原串。
 - **读取模式（C ABI）**：`anjson_parse_ex` 支持与 yyjson 位布局一致的 flags
-  0..8（INSITU、STOP_WHEN_DONE、尾随逗号、注释、inf/nan、NUMBER_AS_RAW、非法
-  Unicode、BIGNUM_AS_RAW、BOM）；`anjson_parse_insitu` 原地解析可写输入（字符串
-  NUL 终止、原地反转义，与 yyjson INSITU 语义一致）；`anjson_pool_init/parse/
-  reset/free/used` 使用调用方固定 arena，free 为 O(1)；`anjson_path_raw` 读取
-  raw 数字 token。详见 [`docs/C_API.md`](docs/C_API.md)。bits 9..14/JSON5 与
-  allocator 回调尚未实现。
+  0..14（INSITU、STOP_WHEN_DONE、尾随逗号、注释、inf/nan、NUMBER_AS_RAW、非法
+  Unicode、BIGNUM_AS_RAW、BOM、扩展数字/转义/空白、单引号字符串、无引号 key、
+  未转义控制字符与复合 JSON5 flags）；`anjson_parse_insitu` 原地解析可写输入
+  （字符串 NUL 终止、原地反转义，与 yyjson INSITU 语义一致）；
+  `anjson_pool_init/parse/reset/free/used` 使用调用方固定 arena，free 为 O(1)；
+  `anjson_path_raw` 读取 raw 数字 token。详见 [`docs/C_API.md`](docs/C_API.md)。
+  可变 DOM、DOM writer 与 allocator 回调尚未实现。
 - **原生 C JSON builder/写入器**：`src/builder.anl` 提供流式紧凑 JSON 构建器
   （C ABI 的 `anjson_builder_*`）：对象/数组、转义键/字符串（嵌入 NUL、`\u00XX`/短
   转义）、完整 64 位整数、与 yyjson 一致的有限浮点格式、粘性状态错误、可复用 reset
@@ -309,11 +310,15 @@ yyjson 兼容子集 C11 smoke（`make yyjson-compat-test`）、
 JSONTestSuite 一致性（318 文件：95 `y_`、188 `n_`、35 `i_`；
 `y_`/`n_` 全部通过，318/318 与原生 AnLang 模块一致，记录运行中 `i_` 与 yyjson 默认
 差异为 0）、10k/100k 层数组与对象深嵌套、差分 fuzz（2000 用例，seed 20261221，另加
-200 用例 ASan 批次；崩溃/一致性/释放失败均为 0），以及含 `make bench-corpora` 的基准
-harness；全语料证据在 `results/evidence_insitu_pool.json/.csv` 与
-[`docs/EVIDENCE.md`](docs/EVIDENCE.md) §10。INSITU/pool 未能在全部语料/全部指标达到
-≤0.769x（空白/字符串密集语料的 parse 未达；34KB free 与 5MB 默认 RSS 目标如实列出
-根因）。已知限制与编译器原语缺口见 [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) 与
+200 用例 ASan 批次；崩溃/一致性/释放失败均为 0）、3,240 对 yyjson flags 差分
+（bits 0..14 接受/值差异 0），以及含 `make bench-corpora` 的基准
+harness；基线证据在 `results/evidence_insitu_pool.json/.csv` 与
+[`docs/EVIDENCE.md`](docs/EVIDENCE.md) §10，最新一轮在
+`results/evidence_insitu_pool_final.json/.csv` 与 §11。12 个代表语料中 insitu 与
+pool 均 0/12 全部指标达到 ≤0.769x（5m pool 5/5、typescript/geojson insitu 4/5）；
+34KB 独立 free 最小值 47–51 ns（目标 45.9 ns），5MB 默认峰值 RSS 12188 KB vs
+yyjson-default 11860 KB（均如实未达）。已知限制与编译器原语缺口见
+[`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) 与
 [`docs/VALIDATION.md`](docs/VALIDATION.md)。
 
 ## 文档

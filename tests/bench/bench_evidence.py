@@ -421,8 +421,8 @@ def feature_probe(lib_path, symbols, source_text):
     an["read_flags"] = entry("available" if m_flags else "pending", False,
         "anjson_parse_ex supports INSITU/STOP_WHEN_DONE/ALLOW_TRAILING_COMMAS/"
         "ALLOW_COMMENTS/ALLOW_INF_AND_NAN/NUMBER_AS_RAW/ALLOW_INVALID_UNICODE/"
-        "BIGNUM_AS_RAW/ALLOW_BOM; flags are tested for correctness, not separately "
-        "benchmarked per corpus",
+        "BIGNUM_AS_RAW/ALLOW_BOM plus extended JSON5 bits 9..14; flags are tested "
+        "for correctness, not separately benchmarked per corpus",
         m_flags)
     an["read_lto"] = entry("not_applicable", False,
         "anjson is an AnLang module compiled by anlangc; there is no C translation unit for -flto (yyjson LTO is measured as the C reference)")

@@ -9,12 +9,19 @@ Entries are generated from conventional commit subjects.
 
 ### Added
 
+- Implement yyjson-compatible extended read flags bits 9..14:
+  `ALLOW_EXT_NUMBER` (hex, leading `+`, leading/trailing dot),
+  `ALLOW_EXT_ESCAPE`, `ALLOW_EXT_WHITESPACE`, `ALLOW_SINGLE_QUOTED_STR`,
+  `ALLOW_UNQUOTED_KEY` and `ALLOW_UNESCAPED_CTRL`, plus composite JSON5
+  combinations. Expand the yyjson flag differential to 3,240 pairs with zero
+  acceptance/value differences and 89 JSON5-suite files with zero diffs.
 - Add extended C ABI read modes: `anjson_parse_ex`, `anjson_parse_insitu`,
   `anjson_pool_init`/`free`/`reset`/`used`/`parse`, `anjson_path_raw`, and
   `ANJSON_TYPE_RAW`. Read flags bits 0..8 match yyjson 0.13.0
   (`INSITU`, `STOP_WHEN_DONE`, trailing commas, comments, inf/nan,
   `NUMBER_AS_RAW`, `ALLOW_INVALID_UNICODE`, `BIGNUM_AS_RAW`, `ALLOW_BOM`);
-  JSON5/extended bits 9..14 are rejected as invalid arguments.
+  bits 9..14 extend this to JSON5-style numbers, escapes, whitespace,
+  single-quoted strings, unquoted keys and unescaped controls.
 - Add an external caller-arena pool with O(1) free/reset, single-slab small
   default document allocation, immutable raw-DOM freeing, and a sparse array
   child table built in document slack; path queries reuse the raw DOM resolver.
@@ -53,6 +60,18 @@ Entries are generated from conventional commit subjects.
 
 ### Tests
 
+- Add extended-flag expected-behaviour tests (hex/plus/dot numbers, ext
+  escapes, Unicode/vertical whitespace, single quotes, unquoted/escaped keys,
+  unescaped controls, JSON5 combinations) and expand the yyjson differential
+  to 3,240 pairs (0 acceptance/value diffs; 321 offset differences); audit 89
+  JSON5-suite files with 0 diffs. Record the follow-up 3x5 evidence round in
+  `results/evidence_insitu_pool_final.json/.csv` (EVIDENCE §11): 12 real
+  corpora still 0/12 full-pass insitu/pool <=0.769x, 34KB isolated free
+  minimum 47-51 ns (target 45.9 ns unmet), 5MB default peak RSS 12188 KB vs
+  yyjson-default 11860 KB (unmet, insitu/pool slightly above in this run);
+  `json_read_modes_smoke` 1008 checks, `read_modes_c_smoke` 3379 checks,
+  parity 113/deep/reuse ASan, fuzz 2000 normal + 200 ASan, pool 1000-cycle RSS
+  delta 0 KB (1792 -> 1792 KB).
 - Extend C API smoke coverage with INSITU mutation/borrow/guard tests, pool
   init/reset/error/reuse tests, flags expected-behaviour tests, yyjson
   differential values, deep 10k/100k in default/INSITU/pool modes, and pool
@@ -65,6 +84,12 @@ Entries are generated from conventional commit subjects.
 
 ### Performance
 
+- Streamline the in-place/strict parser: single-load 32-byte simple number
+  scanning (integer and decimal), SIMD whitespace/trivia skipping, 32-byte
+  UTF-8 validation including four-byte sequences, a 32-byte quote/high-byte
+  mask cache for short strings, length-based DOM node capacity estimates,
+  skipping raw array child-table construction when no array has 64+ children,
+  and an untracked u32-vector backing allocation for the small-document blob.
 - Optimize the standard-corpus C API path: resolve pointer paths directly on
   the raw DOM arena, cache query prefixes per document, remove the old
   segment-table cache from the hot path, and trim object key scans.
