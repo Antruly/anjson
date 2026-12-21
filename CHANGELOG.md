@@ -7,12 +7,61 @@ Entries are generated from conventional commit subjects.
 
 ## [Unreleased]
 
+### Added
+
+- Add extended C ABI read modes: `anjson_parse_ex`, `anjson_parse_insitu`,
+  `anjson_pool_init`/`free`/`reset`/`used`/`parse`, `anjson_path_raw`, and
+  `ANJSON_TYPE_RAW`. Read flags bits 0..8 match yyjson 0.13.0
+  (`INSITU`, `STOP_WHEN_DONE`, trailing commas, comments, inf/nan,
+  `NUMBER_AS_RAW`, `ALLOW_INVALID_UNICODE`, `BIGNUM_AS_RAW`, `ALLOW_BOM`);
+  JSON5/extended bits 9..14 are rejected as invalid arguments.
+- Add an external caller-arena pool with O(1) free/reset, single-slab small
+  default document allocation, immutable raw-DOM freeing, and a sparse array
+  child table built in document slack; path queries reuse the raw DOM resolver.
+- Add `tests/json_read_modes_smoke.py` (ctypes) and
+  `tests/read_modes_c_smoke.c` (C11, guard pages, pool 1000-cycle RSS), wired as
+  `make read-modes-test`, plus a 1,360-pair yyjson flags differential.
+- Add `anjson-capi-insitu` and `anjson-capi-pool` configurations to the
+  evidence harness (`tests/bench/bench_evidence.py` and
+  `tests/bench/evidence/bench_evidence_anjson.c`) and record the full
+  14-corpus evidence round in `results/evidence_insitu_pool.json/.csv`,
+  `docs/EVIDENCE.md` §10 and `docs/BENCHMARKS.md`.
+
 ### Changed
+
+- Document INSITU mutation/borrow lifetime, pool arena semantics/lifetime,
+  read flags, raw path lookup, error offsets and unsupported flags in
+  `include/anjson.h`, `docs/C_API.md`, `docs/VALIDATION.md` and READMEs.
+- Align `ALLOW_INVALID_UNICODE` with yyjson for unescaped control bytes,
+  fix pool `used` accounting (insitu excludes borrowed input; failures reset
+  `used`), and align in-place string-escape error positions with the validator
+  where applicable.
 
 - Outline cold complex string decoding helpers from the minified fast parser.
 - Streamline the minified fast parser loop and container close handling,
   removing the mode flag and redundant separator reloads.
 - Mark internal fast-parse helpers private.
+
+### Fixed
+
+- Fix quote-mask scanning so newline/high bytes after a closing quote no
+  longer force slow string fallback; include high-byte masks and validate UTF-8
+  on fast-path strings/keys; add early exit for single-whitespace runs.
+- Fix `ALLOW_INVALID_UNICODE` control-character acceptance and in-place escape
+  error offsets observed in JSONTestSuite mode sweeps.
+- Fix pool parse-failure `used` reset and insitu pool `used` accounting.
+
+### Tests
+
+- Extend C API smoke coverage with INSITU mutation/borrow/guard tests, pool
+  init/reset/error/reuse tests, flags expected-behaviour tests, yyjson
+  differential values, deep 10k/100k in default/INSITU/pool modes, and pool
+  1000-cycle RSS stability (`1784 -> 1784 KB`).
+- Evidence-round results recorded honestly: INSITU/pool pass all five
+  <=0.769x metrics on only 1/14 corpora each (`npm_typescript` insitu and `5m`
+  pool), with parse misses on whitespace/string-heavy corpora, 34KB free
+  `58.6 ns` isolated vs `45.9 ns` target, and 5MB default peak RSS `12180 KB`
+  vs `yyjson-default 11856 KB` in the recorded run; see `docs/EVIDENCE.md` §10.
 
 ### Performance
 

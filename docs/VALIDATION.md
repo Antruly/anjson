@@ -551,11 +551,74 @@ Limitations of the fuzz run:
   skipped (relax `ulimit -v` to run it). `make fuzz-json` is optional and not
   part of the default CI target.
 
+## INSITU, pool and read flags (this change)
+
+The extended read ABI (`anjson_parse_ex`, `anjson_parse_insitu`, pool
+`anjson_pool_init/free/reset/used/parse`, and `anjson_path_raw`) is covered by
+`tests/json_read_modes_smoke.py` (ctypes) and `tests/read_modes_c_smoke.c`
+(C11, `make read-modes-test`).
+
+### Tests and observed results
+
+- `make check build capi-test builder-test read-modes-test` (under
+  `ulimit -v 2000000`): `capi_smoke ok (92 checks)`, `capi_c_smoke ok
+  (82 checks)`, `builder_smoke: 789 checks ok`, `builder_c_smoke: 64 checks
+  ok`, `json_read_modes_smoke ok (947 checks)`, `read_modes_c_smoke ok (3376
+  checks)`.
+- `make json-testsuite-test`: JSONTestSuite y 95/95, n 188/188, i accepted
+  6/rejected 29; C ABI consistency failures 0; native AnLang 318/318 matched;
+  yyjson 0.13.0 default y 95/95, n 188/188, i 6/29; i_ differences 0; deep
+  10k/100k arrays and objects pass (C ABI and direct).
+- INSITU/pool mode sweep over the same 318 JSONTestSuite files (ctypes
+  script): y 95/95 accepted, n 188/188 rejected, i accepted 6/rejected 29 in
+  default, INSITU and pool modes; acceptance/root-type/root-len mismatches 0.
+  Error offsets matched default on 313/318 files; 5 malformed-escape files
+  differ in which position inside the escape the in-place string decoder
+  reports (all remain 1-based in `1..len+1`, same `ANJSON_ERR_PARSE`).
+- Flag differential against yyjson 0.13.0 (`json_read_modes_smoke.py`):
+  1,360 input/flag pairs (all 9 supported flags individually, combinations,
+  plus INSITU), acceptance differences 0, canonical root value differences 0
+  (raw tokens, strings, numbers, booleans, null, container roots). Error
+  offsets: 630/689 invalid pairs matched `anjson_offset == yyjson_pos + 1`;
+  59 differed (anjson 1-based parser position vs yyjson's error position on
+  malformed structures/escapes/literals).
+- `make parity` (113 cases, deep=2000/10000, reuse=1000, ASan batched) passes;
+  `make fuzz-json` 2000 normal cases seed 20261221 matches yyjson default with
+  0 disagreements / 0 consistency/free failures; the 200-case ASan batch passes
+  when run with relaxed `ulimit -v` (ASan shadow reservation requires it).
+- INSITU buffer/lifetime checks: sample mutation matches yyjson
+  (`"a\0:12,"s\0:"hi\nA\0u0041",...`); guard bytes before/after an exact-length
+  buffer stay untouched; an unaligned `data` pointer parses; `anjson_free`
+  leaves the input buffer byte-identical; embedded NUL works with
+  `ALLOW_INVALID_UNICODE` (explicit length preserved); C11 guard-page tests
+  (`mmap` + `PROT_NONE` before/after the input page boundary) pass for INSITU,
+  `parse_ex` and pool-insitu.
+- Pool checks: invalid init NULL/too-small returns 0; parse/query/type values
+  match default; `used` includes copied input and excludes borrowed input;
+  `anjson_free` sets `used` to 0; failed parse returns `ANJSON_ERR_PARSE` with
+  positive offset and `used=0`, and the pool is reusable; too-small pool
+  returns `ANJSON_ERR_NO_MEMORY`; freed pool handles are rejected; 1000
+  parse/free cycles on one pool pass with `used` reset each cycle and measured
+  VmRSS before/after `1784/1784 KB` (delta 0; second 1000-cycle batch delta 0).
+- Deep nesting 10k/100k in default, INSITU and pool modes passes (C11 and
+  ctypes); maximum input length for new read modes is 16,777,215 bytes.
+
+### Flags classification vs yyjson 0.13.0
+
+| Class | Items |
+| --- | --- |
+| Aligned semantics (differential acceptance/value 0 diffs) | `INSITU` in-place mutation/unescaping, `STOP_WHEN_DONE`, `ALLOW_TRAILING_COMMAS`, `ALLOW_COMMENTS`, `ALLOW_INF_AND_NAN` (case-insensitive inf/infinity/nan, optional leading `-`; `+Infinity` rejected by both), `NUMBER_AS_RAW` (all numbers and inf/nan literals as raw tokens), `ALLOW_INVALID_UNICODE` (invalid UTF-8 and unescaped control bytes allowed; invalid escapes still rejected), `BIGNUM_AS_RAW` (integers outside 64-bit signed/unsigned and real numbers outside finite double range; overridden by `NUMBER_AS_RAW`), `ALLOW_BOM` (one leading BOM). |
+| yyjson-specific / not implemented | Extended number (`1<<9`), extended escape (`1<<10`), extended whitespace (`1<<11`), single-quoted strings (`1<<12`), unquoted keys (`1<<13`), unescaped control chars (`1<<14`) and composite `YYJSON_READ_JSON5`. anjson rejects these bits with `ANJSON_ERR_INVALID_ARGUMENT`, offset 0. |
+| Documented differences / limits | anjson error codes use negative `anjson_status` values (`-4` parse, `-2` no memory, `-1` invalid argument) rather than yyjson positive read codes; offsets are 1-based and flag-mode parser positions can differ from yyjson positions; new read modes cap input at 16,777,215 bytes; pool uses a caller-provided arena (no allocator callback API); `anjson_parse_ex`/pool support only one live document per pool. |
+
 ## Known limitations and gaps
 
-- **C ABI zero-copy/borrow/INSITU:** absent in anjson; requires a compiler
-  primitive to expose a C `(rawptr u8, len)` as a zero-copy AnLang string
-  view. yyjson INSITU is measured with explicit copy accounting.
+- **C ABI zero-copy/borrow/INSITU:** now implemented via
+  `anjson_parse_insitu`/`ANJSON_READ_INSITU` and `anjson_parse_ex`; input is
+  borrowed for string/raw tokens, unescaped in place with NUL termination, and
+  must stay alive until `anjson_free`. Pool mode uses a caller-provided fixed
+  arena (minimum 512 bytes), not a callback allocator; pool parse allocates
+  nothing from the AnLang heap.
 - **Mutable DOM and incremental/streaming parsing:** absent in anjson;
   yyjson's `yyjson_incr_*` and mutable DOM APIs are not compared.
 - **Error offsets:** 1-based byte offsets in `1..len+1`; empty input reports

@@ -38,6 +38,13 @@ anjson 在单个无依赖 AnLang 模块 `src/anjson.anl` 中实现了完整的�
   分段遍历，并显式返回 fallback；`value_type` 返回根类型。
 - **写入与格式化**：`escape`、`quote`、`unescape_or`、`minify_or`、`pretty_or` 使用
   紧凑 `bytes.*` 缓冲与 SIMD 分块扫描；无空白的 `minify_or` 直接返回原串。
+- **读取模式（C ABI）**：`anjson_parse_ex` 支持与 yyjson 位布局一致的 flags
+  0..8（INSITU、STOP_WHEN_DONE、尾随逗号、注释、inf/nan、NUMBER_AS_RAW、非法
+  Unicode、BIGNUM_AS_RAW、BOM）；`anjson_parse_insitu` 原地解析可写输入（字符串
+  NUL 终止、原地反转义，与 yyjson INSITU 语义一致）；`anjson_pool_init/parse/
+  reset/free/used` 使用调用方固定 arena，free 为 O(1)；`anjson_path_raw` 读取
+  raw 数字 token。详见 [`docs/C_API.md`](docs/C_API.md)。bits 9..14/JSON5 与
+  allocator 回调尚未实现。
 - **原生 C JSON builder/写入器**：`src/builder.anl` 提供流式紧凑 JSON 构建器
   （C ABI 的 `anjson_builder_*`）：对象/数组、转义键/字符串（嵌入 NUL、`\u00XX`/短
   转义）、完整 64 位整数、与 yyjson 一致的有限浮点格式、粘性状态错误、可复用 reset
@@ -59,9 +66,10 @@ make build                 # 构建 smoke 程序
 make lib                   # 构建 C ABI 动态库（build/libanjson.so）
 make capi-test             # 运行 C ABI 的 ctypes 与 C11 smoke 测试
 make builder-test          # 运行 JSON builder 的 ctypes 与 C11 smoke 测试
+make read-modes-test       # 运行 INSITU/pool/flags 的 ctypes 与 C11 smoke 测试
 make yyjson-compat         # 构建 yyjson 兼容子集动态库（build/libanjson_yyjson.so）
 make yyjson-compat-test    # 运行 yyjson 兼容子集 C11 smoke 与符号检查
-make test                  # check/build + parity（113 用例）+ smoke + capi-test + builder-test
+make test                  # check/build + parity（113 用例）+ smoke + capi-test + builder-test + read-modes-test
 make bench                 # DOM/校验/查询/写入基准（yyjson 可选）
 make bench-cabi            # C ABI / FFI 开销基准（重建 lib；不加入 CI）
 make bench-json-builder    # HttpArena /json builder 基准对比 yyjson（docs/JSON_BUILDER.md）
@@ -119,8 +127,8 @@ JSON_LIBS_DIR ?= /home/zwy/projects/anjson-refs
 ## C ABI / 其他语言调用
 
 `make lib` 使用 `anlangc build --shared` 构建 `build/libanjson.so`。
-`src/capi.anl`（`(module anjson.capi)`）导出 40 个 C 符号（12 个解析/查询/校验/
-minify + 28 个 builder/写入器），声明见
+`src/capi.anl`（`(module anjson.capi)`）导出 48 个 C 符号（20 个解析/查询/读取模式/
+校验/minify + 28 个 builder/写入器），声明见
 [`include/anjson.h`](include/anjson.h)，完整参考见
 [`docs/C_API.md`](docs/C_API.md)，builder 与 HttpArena 基准见
 [`docs/JSON_BUILDER.md`](docs/JSON_BUILDER.md)。工具链需包含 `build --shared` 与原始内存桥接
@@ -296,12 +304,16 @@ Pre-1.0，仍在开发中。在 Linux x86_64 与固定 AnLang 工具链快照下
 113 用例原生/解释器一致性（`deep=2000/10000`、`reuse=1000`、ASan 泄漏检查）、转义/
 查询路径/写入/反转义/JSON Pointer smoke、C ABI 的 ctypes/C11 smoke
 （`make capi-test`）、JSON builder 的 ctypes/C11 smoke（`make builder-test`）、
+INSITU/pool/flags 的 ctypes+C11 测试（`make read-modes-test`）、
 yyjson 兼容子集 C11 smoke（`make yyjson-compat-test`）、
 JSONTestSuite 一致性（318 文件：95 `y_`、188 `n_`、35 `i_`；
 `y_`/`n_` 全部通过，318/318 与原生 AnLang 模块一致，记录运行中 `i_` 与 yyjson 默认
 差异为 0）、10k/100k 层数组与对象深嵌套、差分 fuzz（2000 用例，seed 20261221，另加
 200 用例 ASan 批次；崩溃/一致性/释放失败均为 0），以及含 `make bench-corpora` 的基准
-harness。已知限制与编译器原语缺口见 [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) 与
+harness；全语料证据在 `results/evidence_insitu_pool.json/.csv` 与
+[`docs/EVIDENCE.md`](docs/EVIDENCE.md) §10。INSITU/pool 未能在全部语料/全部指标达到
+≤0.769x（空白/字符串密集语料的 parse 未达；34KB free 与 5MB 默认 RSS 目标如实列出
+根因）。已知限制与编译器原语缺口见 [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) 与
 [`docs/VALIDATION.md`](docs/VALIDATION.md)。
 
 ## 文档

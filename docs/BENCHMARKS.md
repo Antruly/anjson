@@ -100,6 +100,58 @@ normally. The hand-written C validation and formatting controls
 (`bench_c_valid.c`, `bench_c_ops.c`) are bundled in `tests/bench/json/` and are
 always compiled.
 
+## INSITU / pool / read-flags round (this change)
+
+New C ABI read modes (`anjson_parse_ex`, `anjson_parse_insitu`,
+`anjson_pool_*`, `anjson_path_raw`) and read flags bits 0..8 are documented in
+[`C_API.md`](C_API.md). The evidence harness was extended with
+`anjson-capi-insitu` and `anjson-capi-pool` configurations (same mutable-copy
+accounting and measured-minimum + 4096 B arena headroom as yyjson) and all 14
+manifest corpora were measured with 3 alternating passes x 5 rounds
+(`--no-write`; writer code paths were not changed and writer tables below are
+from the baseline run). Full per-corpus ratio and absolute-median tables,
+flags classification and raw-data hashes are in
+[`EVIDENCE.md`](EVIDENCE.md) §10 and `results/evidence_insitu_pool.json/.csv`.
+
+Median ratios (anjson / yyjson in the same run; <=0.769 is the >=30% target):
+
+| corpus | ins parse | ins free | ins p+f | ins query | ins p+q+f | pool parse | pool free | pool p+f | pool query | pool p+q+f |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `twitter` | 1.31 | 1.06 | 1.30 | 0.71 | 1.86 | 2.71 | 0.89 | 2.71 | 0.72 | 1.83 |
+| `citm` | 1.08 | 2.11 | 1.06 | 0.73 | 1.63 | 1.05 | 0.54 | 1.05 | 0.68 | 1.67 |
+| `canada` | 1.13 | 1.13 | 1.11 | 0.32 | 1.10 | 1.15 | 0.64 | 1.15 | 0.39 | 1.14 |
+| `34k` (stress) | 1.39 | 1.17 | 1.38 | 0.44 | 1.50 | 1.37 | 0.75 | 1.37 | 0.44 | 1.41 |
+| `5m` (stress) | 0.33 | 0.88 | 0.41 | 0.34 | 0.38 | 0.41 | 0.48 | 0.41 | 0.31 | 0.33 |
+
+**Status: the all-metrics <=0.769x target is not met.** Only 1/14 corpora
+passes all five insitu metrics (`npm_typescript`) and 1/14 (`5m`) passes all
+five pool metrics; parse and parse+free miss on whitespace/string-heavy corpora
+(twitter/citm/github/geojson/natural_earth/gemoji/npm_cli etc.) because the
+in-place parser is slower than yyjson-insitu/pool (loop/scanning and fallback
+escaped/high-byte decoding). Query-only ratios meet <=0.769x on most corpora
+(including 34k/canada/twitter/citm and most third-party corpora), 5m
+insitu/pool pass all five metrics, and pool free is O(1). All misses are listed
+in EVIDENCE §10.1 without changing inputs, iteration counts or methodology.
+
+Default-mode measurements: the 34KB single free was `58.6 ns` in an isolated
+`taskset -c 0` native loop (`47.5 us` parse; tiny `{}` free `38.8 ns`), above
+the 45.9 ns absolute target; the 3x5 loaded harness median was `111.0 ns`
+(`yyjson-native 130.3 ns`). Root cause: one ~130 KB slab free through the
+AnLang runtime (`bytes.free`) plus dispatch, with a ~38.8 ns single-free floor;
+pool free is a 48.0 ns O(1) reset. 5MB peak RSS (KB, same run):
+anjson baseline 12180 / native 12216 / insitu 12144 / pool 12144 vs yyjson
+default 11856 / insitu 12188 / pool 12196. Insitu/pool meet the <=12172 KB
+bound; default is 324 KB above yyjson-default in this run (5 MB input copy +
+~0.52 MB node vector; earlier baseline measured 12180 for both, so run variance
+is part of the difference). Recorded as an unmet default-RSS target.
+
+Read-mode validation: `make read-modes-test` (ctypes 947 checks + C11 3376
+checks; 34k-mmap guard pages, exact-length sentinel, unaligned input, pool
+1000-cycle VmRSS delta 0 KB), JSONTestSuite 318 files in default/INSITU/pool
+modes (y 95/95, n 188/188, i 6/29, 0 mode mismatches), 1,360-pair flag
+differential vs yyjson (0 acceptance/value diffs; bits 9..14 / JSON5 rejected
+as invalid arguments), parity 113, fuzz 2000 normal + 200 ASan.
+
 ## Standard corpora and fairness
 
 The 34KB/5MB tables in this file measure generated fixtures with the original
