@@ -753,17 +753,26 @@ same-source benchmark comparison.
   handle only when the root value is complete and no sticky error is set.
 - **Writer sink and borrowed output.** `src/writer.anl` keeps a 256-byte raw
   metadata block plus stack/output buffers. When the caller buffer is large
-  enough for a conservative serialized-size bound, the parsed-DOM and compact
-  mutable writers borrow the caller buffer directly and skip the internal
-  output allocation/copy; otherwise they grow an internal buffer and copy in
+  enough for a conservative serialized-size bound, the parsed-DOM and mutable
+  writers borrow the caller buffer directly and skip the internal output
+  allocation/copy; otherwise they grow an internal buffer and copy in
   `w_finish`. Real tokens with at most 15 significant digits in canonical
-  fixed-point form are emitted directly from the validated source bytes; other
-  reals use a chunked decimal parser, exact pow10 table and Schubfach
-  shortest-representation formatter matching yyjson 0.13.0.
-- **Mutable node layout.** Mutable documents own 128-byte node records in
-  32 KB chunks, a growable key/string arena and overflow child arrays for
-  containers with more than 8 children. `anjson_mut_parse` parses with the
-  read-only parser and clones nodes/strings into the mutable arena.
+  fixed-point form are emitted directly from the validated source bytes; fixed
+  decimals with more significant digits parse digits with SWAR word
+  arithmetic, and other reals use a chunked decimal parser, exact pow10 table
+  and Schubfach shortest-representation formatter matching yyjson 0.13.0.
+- **Mutable node layout.** Mutable documents own 80-byte node records in
+  chunks whose size grows with the document (first chunk 256 nodes, later
+  chunks up to 8192 nodes, 16-byte header + 80 bytes per node), a growable
+  key/string arena and overflow child arrays for containers with more than 6
+  children. `anjson_mut_parse` parses with the read-only parser, clones nodes
+  into the mutable arena and shares the copied input buffer as the prefix of
+  that arena, so unescaped keys/strings are referenced without per-item
+  copies; decoded strings/keys use a packed eight-character copy and
+  fixed-notation real tokens are converted with a fast decimal-to-binary64
+  path before falling back to `str.parse_f64_or`. The mutable fast writer
+  scans string bodies in 16/32-byte SIMD chunks and keeps compact container
+  frames in its stack buffer.
 - **Exported symbols.** Only the functions listed above are exported:
 
   ```text
@@ -852,10 +861,14 @@ same-source benchmark comparison.
   `add_json_from_doc` helper or callback interface in the C ABI yet. Builder
   serialization is compact only and rejects non-finite doubles; DOM writers
   support compact/pretty and the yyjson-compatible flag set.
-- The mutable DOM stores 128-byte nodes in 32 KB chunks with an 8-child inline
-  slot; flows wider than 8 children allocate an overflow array. `anjson_mut_*`
-  and all read-only handles are single-threaded; a value handle must not be
-  attached to two parents simultaneously.
+- The mutable DOM stores 80-byte nodes in chunks that start at 256 nodes and
+  grow with the document up to 8192 nodes, with a 6-child inline slot; flows
+  wider than 6 children allocate an overflow array. A parsed mutable document
+  keeps the copied input buffer as the prefix of its string arena (with spare
+  capacity for decoded strings), so memory covers the input bytes as well as
+  the mutable nodes. `anjson_mut_*` is single-threaded like the read-only
+  handles, and a value handle must not be attached to two parents
+  simultaneously.
 - Strings returned by `anjson_path_string` can contain arbitrary bytes
   including NUL; always use the returned length and do not rely on NUL
   termination unless you allocated `cap >= len + 1`.

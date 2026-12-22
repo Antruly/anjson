@@ -34,6 +34,13 @@ Entries are generated from conventional commit subjects.
 
 ### Changed
 
+- Shrink mutable node records from 128 to 80 bytes with six inline child slots
+  and overflow children referenced by handle, copy the mutable parse input in
+  32-byte chunks with spare room for decoded strings, and share that input
+  buffer as the mutable string-arena prefix so raw keys/strings clone by
+  offset. Inline mutable node allocation, pack mutable fast-writer container
+  frames into 16 bytes, and scan mutable string/key payloads in 16/32-byte
+  SIMD chunks for escaping.
 - Outline cold complex string decoding helpers from the minified fast parser.
 - Streamline the minified fast parser loop and container close handling,
   removing the mode flag and redundant separator reloads.
@@ -41,6 +48,27 @@ Entries are generated from conventional commit subjects.
 
 ### Performance
 
+- Add borrowed-buffer direct writers for simple-flag compact/pretty parsed-DOM
+  and mutable-DOM serialization with locals-held cursor and traversal stack,
+  key-on-descent emission, SWAR decimal digit parsing, 32-byte source string
+  copies, eight-character decoded-string chunks, eight-byte unsafe-string fast
+  paths for mutable strings, word-wise fixed-decimal trailing-zero trimming
+  and packed mutable node initialization.  Fixed-notation mutable real tokens
+  parse with a fast decimal-to-binary64 path before falling back to
+  `str.parse_f64_or`; mutable node chunks grow with document size (first chunk
+  256 nodes, later chunks up to 8192 nodes) so large frees avoid per-chunk
+  handle-list walks.
+- Record the updated writer/mutable evidence run over the 12 real corpora
+  plus stress fixtures (3 passes x 15 rounds, 0 output mismatches, host load
+  about 10-12): byte parity with `yyjson_write`/`yyjson_mut_write` is
+  complete; compact writer write meets `<=0.769x` on 6/12 real corpora
+  (compact parse+write 6/12, pretty write 8/12, pretty parse+write 7/12),
+  mutable build meets `<=0.769x` on 8/12 and mutable total build+write+free
+  on 4/12 (`twitter` 0.728x, `citm` 0.616x, `npm_react` 0.758x,
+  `vega_flights` 0.761x), while mutable write is 0.792x-1.979x; remaining
+  gaps (`canada` 17-digit real formatting, string-heavy npm parse/traversal,
+  80-byte mutable node layout and real cloning) and full tables are in
+  `docs/EVIDENCE.md` section 10 and `docs/BENCHMARKS.md`.
 - Record the parsed-DOM writer and mutable DOM evidence run over the 12 real
   corpora (3 passes x 15 rounds, 0 output mismatches): byte parity with
   `yyjson_write`/`yyjson_mut_write` is complete, but the `<=0.769x` write and

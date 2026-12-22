@@ -47,7 +47,9 @@ anjson 在单个无依赖 AnLang 模块 `src/anjson.anl` 中实现了完整的�
   提供 `anjson_doc_write`（解析 DOM 转 JSON，支持 yyjson 0.13.0 flags：紧凑、
   2/4 空格/tab 缩进、Unicode/斜杠转义、小写十六进制、结尾换行、inf/nan 处理）
   及可变 DOM（`anjson_mut_*`：对象/数组、构造、查询/put/add/remove/insert/set、
-  深拷贝、`anjson_mut_parse` 与 `anjson_mut_write`）。与 `yyjson_write` /
+  深拷贝、`anjson_mut_parse` 与 `anjson_mut_write`）。可变节点采用 80 字节紧凑
+  记录与 6 个内联子槽，解析输入缓冲区同时作为未转义字符串的共享 arena 前缀，
+  可变字符串输出以 SIMD 分块扫描转义字符。与 `yyjson_write` /
   `yyjson_mut_write` 的字节一致性已在标准与证据语料、随机小数与浮点边界上校验；
   见 [`docs/C_API.md`](docs/C_API.md)。
 - **JSON Pointer**：`pointer_escape`、`pointer_unescape_or`、`pointer_join_or`

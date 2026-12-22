@@ -58,9 +58,12 @@ AnLang module (`src/anjson.anl`):
   flags: compact, pretty 2/4 spaces/tabs, escape unicode/slashes, lowercase hex,
   trailing newline, inf/nan handling) and a mutable DOM (`anjson_mut_*`:
   objects/arrays, constructors, lookup/put/add/remove/insert/set, deep copy,
-  `anjson_mut_parse` and `anjson_mut_write`). Byte parity with `yyjson_write` /
-  `yyjson_mut_write` is checked on the standard and evidence corpora, random
-  decimals and float boundaries; see [`docs/C_API.md`](docs/C_API.md).
+  `anjson_mut_parse` and `anjson_mut_write`). Mutable nodes use compact
+  80-byte records with six inline child slots and a shared parse-input arena
+  for unescaped strings; mutable string output scans in SIMD chunks. Byte
+  parity with `yyjson_write` / `yyjson_mut_write` is checked on the standard
+  and evidence corpora, random decimals and float boundaries; see
+  [`docs/C_API.md`](docs/C_API.md).
 - **JSON Pointer.** `pointer_escape`, `pointer_unescape_or` and
   `pointer_join_or` implement RFC 6901 token handling with strict fallback
   semantics. The C ABI adds read-only DOM access (`anjson_doc_root`,

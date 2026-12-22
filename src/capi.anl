@@ -25,7 +25,7 @@
           mut_arr_add_scalar mut_arr_add_strn mut_arr_add_container
           mut_get_type mut_get_len mut_get_string mut_get_number
           mut_get_i64 mut_get_u64 mut_get_f64 mut_get_bool mut_deep_copy
-          mut_from_dom))
+          mut_from_dom mut_from_dom_owned))
   (import "./writer.anl" (only w_dom_write_handle w_mut_write_handle))
 
   ; Error codes (kept in sync with include/anjson.h):
@@ -85,11 +85,37 @@
     (let p (unsafe (ptr.from_u64 u32 addr)))
     (return (unsafe (ptr.load p))))
 
+  (fn raw_st_u64
+    (private)
+    (inline)
+    (params (addr u64) (v u64)) (ret unit) (effects alloc) (safety unsafe)
+    (let p (unsafe (ptr.from_u64 u64 addr)))
+    (unsafe (ptr.store p v))
+    (return (const unit)))
+
   (fn raw_copy_u8
     (private)
     (inline)
     (params (src u64) (dst u64) (n u64)) (ret bool) (effects alloc) (safety unsafe)
     (let i (const u64 0))
+    (while (le (add i (const u64 32)) n) (do
+      (let sp0 (unsafe (ptr.from_u64 u64 (add src i))))
+      (let dp0 (unsafe (ptr.from_u64 u64 (add dst i))))
+      (let v0 (unsafe (ptr.load sp0)))
+      (unsafe (ptr.store dp0 v0))
+      (let sp1 (unsafe (ptr.from_u64 u64 (add src (add i (const u64 8))))))
+      (let dp1 (unsafe (ptr.from_u64 u64 (add dst (add i (const u64 8))))))
+      (let v1 (unsafe (ptr.load sp1)))
+      (unsafe (ptr.store dp1 v1))
+      (let sp2 (unsafe (ptr.from_u64 u64 (add src (add i (const u64 16))))))
+      (let dp2 (unsafe (ptr.from_u64 u64 (add dst (add i (const u64 16))))))
+      (let v2 (unsafe (ptr.load sp2)))
+      (unsafe (ptr.store dp2 v2))
+      (let sp3 (unsafe (ptr.from_u64 u64 (add src (add i (const u64 24))))))
+      (let dp3 (unsafe (ptr.from_u64 u64 (add dst (add i (const u64 24))))))
+      (let v3 (unsafe (ptr.load sp3)))
+      (unsafe (ptr.store dp3 v3))
+      (set i (add i (const u64 32)))))
     (while (le (add i (const u64 8)) n) (do
       (let sp (unsafe (ptr.from_u64 u64 (add src i))))
       (let dp (unsafe (ptr.from_u64 u64 (add dst i))))
@@ -105,12 +131,31 @@
         (set i (add i (const u64 4))))
       (do))
     (while (lt i n) (do
-      (let sp1 (unsafe (ptr.from_u64 u8 (add src i))))
-      (let dp1 (unsafe (ptr.from_u64 u8 (add dst i))))
-      (let v1 (unsafe (ptr.load sp1)))
-      (unsafe (ptr.store dp1 v1))
+      (let spy (unsafe (ptr.from_u64 u8 (add src i))))
+      (let dpy (unsafe (ptr.from_u64 u8 (add dst i))))
+      (let vy (unsafe (ptr.load spy)))
+      (unsafe (ptr.store dpy vy))
       (set i (add i (const u64 1)))))
     (return (const bool true)))
+
+  (fn bytes_new_copy_room
+    (private)
+    (params (data (rawptr u8)) (len u64)) (ret i64) (effects alloc) (safety unsafe)
+    ; One input copy with spare capacity for decoded strings/keys cloned
+    ; from the read-only DOM, so the shared string arena never reallocates
+    ; while the parser's pinned source view is still in use.
+    (let cap (add len len))
+    (if (gt cap (const u64 1073741824)) (do (set cap len)) (do))
+    (if (lt cap (const u64 16)) (do (set cap (const u64 16))) (do))
+    (let hb (bytes.new cap))
+    (if (le hb (const i64 0)) (do (return (const i64 0))) (do))
+    (let dst (bytes.data_addr hb))
+    (if (eq dst (const u64 0))
+      (do (bytes.free hb) (return (const i64 0))) (do))
+    (let ok (call raw_copy_u8 (ptr.to_u64 data) dst len))
+    (drop ok)
+    (call raw_st_u64 (add (cast wrap u64 hb) (const u64 8)) len)
+    (return hb))
 
   (fn path_resolve_dom
     (private)
@@ -1497,7 +1542,7 @@
       (do (return (const i64 0))) (do))
     (if (gt len (const u64 281474976710656))
       (do (return (const i64 0))) (do))
-    (let hb (bytes.new_from_raw data len))
+    (let hb (call bytes_new_copy_room data len))
     (if (eq hb (const i64 0))
       (do (return (const i64 0))) (do))
     (let s (bytes.as_string hb (const u64 0) len))
@@ -1505,9 +1550,8 @@
     (let ret (const i64 0))
     (match res
       (ok dh) (do
-        (let md (call mut_from_dom dh))
+        (let md (call mut_from_dom_owned dh hb len))
         (call free_handle dh)
-        (bytes.free hb)
         (set ret md)
         (const unit))
       (err off) (do

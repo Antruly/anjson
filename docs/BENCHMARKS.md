@@ -624,27 +624,27 @@ vs parse + `yyjson_write`, flags 0 and pretty-two-spaces); `mut_parse_modify`
 (parse into mutable DOM + identical modify probe + compact write + free);
 `mut_build` (synthetic 50-key mixed-type object built/modified/written).
 Outputs are verified by length and FNV-1a-64 every round and compared across
-libraries; all corpora and workloads matched byte-for-byte (0 anomalies).
-Host load at start/end `[8.0, 8.14, 8.2]` / `[7.73, 8.22, 8.26]`; pinned CPU 0;
-git `a0b6306671f3b2dc80fb228a91b9b636772e565a`; library/yyjson SHA-256 in
+libraries; all 14 corpora and workloads matched byte-for-byte (0 anomalies).
+Host load at start/end `[11.7, 10.98, 10.41]` / `[10.8, 11.4, 10.93]`; pinned CPU 0;
+git `99edbd8e35ec777b8ab1e8292204eca7e2f476a3`; library/yyjson SHA-256 in
 `docs/EVIDENCE.md` section 10.
 
 | corpus | class | iters | compact an/yy write µs | compact w / p+w ratio | pretty an/yy write µs | pretty w / p+w ratio | mut build / write / total ratio | output equal |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | :---: |
-| `twitter` | standard | 15 | 342.1 / 404.5 | 0.846x / 0.779x | 450.5 / 577.8 | 0.780x / 0.769x | 0.902x / 3.771x / 1.348x | yes |
-| `citm` | standard | 8 | 629.6 / 503.0 | 1.252x / 0.776x | 971.7 / 1117.3 | 0.870x / 0.722x | 0.800x / 2.767x / 1.088x | yes |
-| `canada` | standard | 5 | 18489.9 / 6764.8 | 2.733x / 1.781x | 20518.7 / 12720.6 | 1.613x / 1.120x | 2.885x / 1.451x / 2.313x | yes |
-| `github_openapi` | representative | 1 | 18741.9 / 18046.3 | 1.039x / 1.151x | 28392.6 / 31361.9 | 0.905x / 1.062x | 0.923x / 2.770x / 1.496x | yes |
-| `npm_react` | representative | 2 | 13394.5 / 6025.1 | 2.223x / 2.628x | 16737.6 / 18177.6 | 0.921x / 0.794x | 0.825x / 3.881x / 1.459x | yes |
-| `npm_typescript` | representative | 1 | 30963.4 / 13438.3 | 2.304x / 1.313x | 20990.2 / 13306.5 | 1.577x / 1.632x | 0.848x / 1.813x / 2.539x | yes |
-| `npm_webpack` | representative | 2 | 5016.0 / 4747.9 | 1.056x / 0.811x | 6080.6 / 3699.9 | 1.643x / 1.493x | 0.857x / 3.454x / 1.550x | yes |
-| `npm_cli_package_lock` | representative | 10 | 590.6 / 897.0 | 0.658x / 0.619x | 781.8 / 1106.3 | 0.707x / 0.646x | 1.424x / 3.919x / 1.784x | yes |
-| `geojson_geo_countries` | representative | 1 | 28576.6 / 29506.2 | 0.968x / 0.905x | 44602.0 / 59698.2 | 0.747x / 0.785x | 3.102x / 1.783x / 3.773x | yes |
-| `natural_earth_places` | representative | 3 | 4630.7 / 4445.3 | 1.042x / 1.028x | 5857.7 / 6721.2 | 0.872x / 0.776x | 1.052x / 2.607x / 1.426x | yes |
-| `vega_flights` | representative | 10 | 1145.9 / 863.2 | 1.327x / 0.946x | 1520.2 / 915.4 | 1.661x / 1.578x | 1.788x / 3.371x / 2.011x | yes |
-| `gemoji_emoji` | representative | 10 | 320.1 / 363.0 | 0.882x / 0.839x | 466.6 / 538.8 | 0.866x / 0.836x | 1.712x / 2.374x / 1.842x | yes |
-| `34k` | stress | 200 | 57.8 / 38.9 | 1.484x / 1.159x | 82.2 / 70.2 | 1.170x / 1.034x | 1.225x / 3.288x / 1.588x | yes |
-| `5m` | stress | 5 | 1177.0 / 760.7 | 1.547x / 0.753x | 1088.7 / 687.9 | 1.583x / 0.701x | 0.829x / 3.991x / 1.439x | yes |
+| `twitter` | standard | 15 | 440.7 / 849.1 | 0.519x / 0.630x | 493.2 / 1360.5 | 0.363x / 0.546x | 0.666x / 1.253x / 0.728x | yes |
+| `citm` | standard | 8 | 824.9 / 1059.2 | 0.779x / 0.571x | 1367.0 / 3742.9 | 0.365x / 0.487x | 0.631x / 0.792x / 0.616x | yes |
+| `canada` | standard | 5 | 26728.7 / 10861.1 | 2.461x / 1.642x | 26841.1 / 22012.9 | 1.219x / 0.864x | 1.029x / 1.608x / 1.135x | yes |
+| `github_openapi` | representative | 1 | 7687.8 / 10158.8 | 0.757x / 1.021x | 7611.9 / 14528.4 | 0.524x / 0.929x | 0.777x / 1.549x / 0.866x | yes |
+| `npm_react` | representative | 2 | 5271.4 / 3526.0 | 1.495x / 2.406x | 5193.4 / 9645.9 | 0.538x / 0.614x | 0.621x / 1.893x / 0.758x | yes |
+| `npm_typescript` | representative | 1 | 10365.1 / 7448.7 | 1.392x / 1.028x | 10920.6 / 11631.7 | 0.939x / 1.458x | 0.656x / 0.946x / 0.830x | yes |
+| `npm_webpack` | representative | 2 | 3364.3 / 4665.8 | 0.721x / 0.712x | 3614.8 / 3849.5 | 0.939x / 1.168x | 0.648x / 1.794x / 0.793x | yes |
+| `npm_cli_package_lock` | representative | 10 | 200.4 / 401.9 | 0.499x / 0.598x | 215.9 / 525.5 | 0.411x / 0.549x | 0.901x / 1.699x / 1.058x | yes |
+| `geojson_geo_countries` | representative | 1 | 18559.1 / 28012.1 | 0.663x / 0.757x | 22746.7 / 61743.2 | 0.368x / 0.541x | 1.429x / 1.804x / 1.550x | yes |
+| `natural_earth_places` | representative | 3 | 4025.1 / 4862.9 | 0.828x / 0.979x | 4001.9 / 6879.6 | 0.582x / 0.645x | 0.711x / 1.428x / 0.785x | yes |
+| `vega_flights` | representative | 10 | 755.4 / 880.6 | 0.858x / 0.775x | 960.3 / 927.8 | 1.035x / 1.380x | 0.623x / 1.979x / 0.761x | yes |
+| `gemoji_emoji` | representative | 10 | 178.2 / 328.7 | 0.542x / 0.703x | 176.7 / 447.5 | 0.395x / 0.617x | 0.741x / 1.081x / 0.831x | yes |
+| `34k` | stress | 200 | 39.7 / 41.2 | 0.961x / 0.850x | 47.6 / 69.3 | 0.687x / 0.704x | 0.659x / 1.685x / 0.832x | yes |
+| `5m` | stress | 5 | 660.2 / 565.7 | 1.167x / 0.607x | 855.0 / 846.1 | 1.011x / 0.612x | 0.509x / 0.935x / 0.594x | yes |
 
 Ratios are anjson native (`--cpu native`) median divided by yyjson native
 median (lower is faster); `w` = write-only, `p+w` = parse+write, `mut` =
@@ -652,23 +652,33 @@ build+modify / write / total (build+write+free).  `34k` and `5m` are generated
 stress fixtures, not representative corpora.
 
 **Honest status:** byte parity is complete, but the `<=0.769x` performance
-target is not met across the board.  For the parsed-DOM writer, compact
-parse+write is within target on `npm_cli_package_lock` (0.619x), near target
-on `twitter`/`citm` (0.779x/0.776x), and above target on `canada` (1.781x),
-`npm_react` (2.628x), `npm_typescript` (1.313x) and others; pretty is closer
-(`citm` 0.722x, `npm_cli` 0.646x, `geojson` write 0.747x) but `canada` and
-some npm corpora remain above 0.769x.  The main root causes are that the
-read-only DOM stores reals as source offsets (requiring binary64 conversion in
-the writer; a canonical fast path handles <=15-digit fixed-point tokens but
-not canada's 17-digit coordinates) and AnLang per-node/string writer overhead
-versus yyjson's C inline writer.  For the mutable DOM, parse/build is close to
-yyjson on string-heavy corpora (0.80x–0.92x) but 2.9x/3.1x slower on
-real-heavy `canada`/`geojson`, and mutable write is 1.45x–3.99x slower
-everywhere (128-byte pointer-chased mutable nodes, string validation/escaping
-and sink setup versus yyjson's inline C writer); the synthetic mutable build
-is 2349.1/2408.7/4877.5 ns (build/write/total) versus yyjson's
-1677.2/841.7/2645.9 ns.  See `docs/EVIDENCE.md` section 10 for full tables,
-method and limitations; no rounds or corpora were discarded to select ratios.
+target is still not met across the board in this run.  The parsed-DOM writer
+source is unchanged from the previous writer round: in this run under high
+background load (about 10-12) compact write meets `<=0.769x` on 6/12 real
+corpora (misses `citm` 0.779x, `canada` 2.461x, `npm_react` 1.495x,
+`npm_typescript` 1.392x, `natural_earth_places` 0.828x, `vega_flights`
+0.858x), compact parse+write on 6/12, pretty write on 8/12 (`canada` 1.219x,
+`npm_typescript` 0.939x, `npm_webpack` 0.939x, `vega_flights` 1.035x) and
+pretty parse+write on 7/12.  Remaining writer gaps come from `canada`'s
+17-digit real tokens formatting through decimal-to-binary64 and Schubfach on
+every write, and from string-heavy npm document parse/traversal cost (the C
+API parse phase includes its private input copy and allocator reuse effects;
+absolute timings drifted 2-3x with host contention, so ratios for small
+workloads are noisy; raw min/median/p10/p90 samples are in `results/`).
+Mutable DOM improvements (80-byte nodes with 6 inline child slots, shared
+parse-input string arena, 32-byte input copy, inlined node allocation, packed
+16-byte fast-writer frames, 16/32-byte SIMD string/key escape scanning)
+improved build and total substantially: mutable build meets `<=0.769x` on
+8/12 real corpora (misses `canada` 1.029x, `github_openapi` 0.777x,
+`npm_cli_package_lock` 0.901x, `geojson_geo_countries` 1.429x), total
+build+write+free on 4/12 (`twitter` 0.728x, `citm` 0.616x, `npm_react`
+0.758x, `vega_flights` 0.761x), while mutable write is 0.792x-1.979x (0/12
+`<=0.769x`).  The 80-byte pointer-chased node versus yyjson's 16-byte node,
+real conversion during DOM cloning and write traversal/cache cost remain the
+structural gaps.  Synthetic `mut_build` (median ns, build/write/total) is
+anjson baseline `2312.9 / 1391.0 / 3797.0`, anjson native
+`2333.8 / 1480.4 / 3909.2` versus yyjson native
+`1617.0 / 847.6 / 2596.4`.  See `docs/EVIDENCE.md` section 10 for full tables, method and limitations; no rounds or corpora were discarded to select ratios.
 
 ## DOM access, iteration and RFC 6901 JSON Pointer C ABI (`tests/bench/bench_dom_access.py`)
 
