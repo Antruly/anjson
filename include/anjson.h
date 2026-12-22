@@ -5,6 +5,9 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <string.h>
+#if defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 #if defined(__x86_64__) && defined(__BMI__)
 #include <immintrin.h>
 #endif
@@ -508,9 +511,6 @@ ANJSON__INLINE uint64_t anjson__cont_next(uint64_t cur, uint64_t w0) {
 }
 ANJSON__INLINE uint64_t anjson__next_obj(uint64_t cur, uint64_t w0) {
     if ((w0 & 6u) == 6u) {
-#if defined(__GNUC__) || defined(__clang__)
-        __asm__ __volatile__("" ::: "memory");
-#endif
         return anjson__cont_next(cur, w0);
     }
     return cur + 16u;
@@ -550,8 +550,7 @@ ANJSON__INLINE int64_t anjson__arr_len(anjson_val arr) {
 }
 ANJSON__INLINE int64_t anjson__str_len(anjson_val val) {
     if (anjson__tag(val) != 5u) return -1;
-    uint64_t fn = anjson__core(val);
-    uint64_t w1 = anjson__ld64((const void *)(uintptr_t)(fn + 8));
+    uint64_t w1 = anjson__ld64((const void *)(uintptr_t)((uintptr_t)val + 3u));
     uint64_t n = w1 >> 48;
     if (n == 0xffffu) {
         uint64_t p = w1 & ANJSON__PTR48_MASK;
@@ -564,8 +563,7 @@ ANJSON__INLINE const uint8_t *anjson__str_data(anjson_val val, size_t *out_len) 
         if (out_len) *out_len = 0;
         return NULL;
     }
-    uint64_t fn = anjson__core(val);
-    uint64_t w1 = anjson__ld64((const void *)(uintptr_t)(fn + 8));
+    uint64_t w1 = anjson__ld64((const void *)(uintptr_t)((uintptr_t)val + 3u));
     uint64_t p = w1 & ANJSON__PTR48_MASK;
     uint64_t n = w1 >> 48;
     if (n == 0xffffu) n = p ? anjson__ld64((const void *)(uintptr_t)(p - 8)) : 0;
@@ -646,45 +644,41 @@ ANJSON__INLINE int anjson__bytes_eq(const uint8_t *a, const uint8_t *b, size_t n
     }
     return 1;
 }
+ANJSON__INLINE int anjson__eq_bytes16(const uint8_t *a, const uint8_t *b, size_t n) {
+#if defined(__SSE2__)
+    if (n >= 16) {
+        __m128i a0 = _mm_loadu_si128((const __m128i *)(const void *)a);
+        __m128i b0 = _mm_loadu_si128((const __m128i *)(const void *)b);
+        __m128i a1 = _mm_loadu_si128((const __m128i *)(const void *)(a + n - 16));
+        __m128i b1 = _mm_loadu_si128((const __m128i *)(const void *)(b + n - 16));
+        uint32_t ok = (uint32_t)_mm_movemask_epi8(_mm_cmpeq_epi8(a0, b0)) &
+                      (uint32_t)_mm_movemask_epi8(_mm_cmpeq_epi8(a1, b1));
+        if (ok != 0xffffu) return 0;
+        size_t i = 16, end = n - 16;
+        while (i < end) {
+            if (anjson__ld64(a + i) != anjson__ld64(b + i)) return 0;
+            i += 8;
+        }
+        return 1;
+    }
+#endif
+    return anjson__bytes_eq(a, b, n);
+}
 ANJSON__INLINE uint64_t anjson__obj_slot(uint64_t fn, size_t klen,
-                                         uint64_t x, uint64_t y) {
+                                         const uint8_t *key) {
     (void)klen;
-    (void)y;
-    uint64_t h = (x ^ (fn >> 4)) * 0x9e3779b97f4a7c15ULL;
-    return h >> 57;
+    uint32_t p = (uint32_t)(uintptr_t)key;
+    uint32_t f = (uint32_t)fn;
+    uint32_t h = (p * 0x9e3779b1u) ^ (f * 0x85ebca6bu);
+    return (uint64_t)(h >> 21);
 }
 ANJSON__INLINE uint64_t anjson__arr_slot(uint64_t fn, size_t idx) {
     uint64_t h = (((uint64_t)idx ^ (fn >> 4)) + 0x9e3779b97f4a7c15ULL)
                  * 0xbf58476d1ce4e5b9ULL;
-    return h >> 57;
+    return h >> 55;
 }
 ANJSON__INLINE uint64_t anjson__long_fp(uint64_t x, uint64_t y) {
     return x ^ ((y << 17) | (y >> 47));
-}
-ANJSON__INLINE int anjson__key_eq_bytes(const uint8_t *a, const uint8_t *b, size_t n) {
-    if (n >= 8) {
-        if (anjson__ld64(a) != anjson__ld64(b)) return 0;
-        if (n > 8 && anjson__ld64(a + n - 8) != anjson__ld64(b + n - 8)) return 0;
-        size_t i = 8;
-        while (i + 8 <= n - 8) {
-            if (anjson__ld64(a + i) != anjson__ld64(b + i)) return 0;
-            i += 8;
-        }
-        while (i < n - 8) {
-            if (a[i] != b[i]) return 0;
-            i++;
-        }
-        return 1;
-    }
-    if (n >= 4) {
-        if (anjson__ld32(a) != anjson__ld32(b)) return 0;
-        if (n > 4 && anjson__ld32(a + n - 4) != anjson__ld32(b + n - 4)) return 0;
-        return 1;
-    }
-    if (n >= 1 && a[0] != b[0]) return 0;
-    if (n >= 2 && a[1] != b[1]) return 0;
-    if (n >= 3 && a[2] != b[2]) return 0;
-    return 1;
 }
 ANJSON__INLINE const uint8_t *anjson__key_ptr(uint64_t cur, uint64_t w0) {
     uint64_t delta = ((w0 & 6u) == 6u)
@@ -702,40 +696,39 @@ ANJSON__INLINE int anjson__long_key_eq(uint64_t h, const uint8_t *key, size_t kl
     if (!key) return 0;
     return anjson__bytes_eq((const uint8_t *)(uintptr_t)kp, key, klen);
 }
+ANJSON__INLINE int anjson__key_mid_eq(uint64_t h, const uint8_t *key, size_t klen) {
+    uint64_t fn = anjson__core((anjson_val)(uintptr_t)h);
+    uint64_t w0 = anjson__ld64((const void *)(uintptr_t)fn);
+    const uint8_t *kp = anjson__key_ptr(fn, w0);
+    if (!kp) return 0;
+    return anjson__eq_bytes16(kp + 8, key + 8, klen - 16);
+}
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noinline))
 #endif
 static anjson_val anjson__obj_getn_long(anjson_val obj, const uint8_t *key, size_t klen) {
-    uint64_t fn = anjson__core(obj);
-    uint64_t w1 = anjson__ld64((const void *)(uintptr_t)(fn + 8));
-    uint64_t tbl = fn + (w1 >> 32);
+    if (klen > 0xfffeu) return (anjson_obj_getn)(obj, key, klen);
+    uint64_t uv = (uint64_t)(uintptr_t)obj;
+    uint64_t fnp = uv & ~(uint64_t)15u;
+    uint64_t tbl = uv + (uint64_t)anjson__ld32((const void *)(uintptr_t)(uv - 3u));
     uint64_t f0, f1;
     memcpy(&f0, key, 8);
     memcpy(&f1, key + klen - 8, 8);
-    uint64_t eb = tbl + (anjson__obj_slot(fn, klen, f0, f1) << 6);
-    uint64_t ltag = fn | ((uint64_t)0xffffu << 48);
-    uint64_t fp = anjson__long_fp(f0, f1);
-    uint64_t d0 = (anjson__ld64((const void *)(uintptr_t)eb) ^ ltag) |
-                  (anjson__ld64((const void *)(uintptr_t)(eb + 8)) ^ (uint64_t)klen) |
-                  (anjson__ld64((const void *)(uintptr_t)(eb + 16)) ^ fp);
+    uint64_t eb = tbl + (anjson__obj_slot(fnp, klen, key) << 6);
+    uint64_t tag = (fnp | 15u) | ((uint64_t)klen << 48);
+    uint64_t d0 = (anjson__ld64((const void *)(uintptr_t)eb) ^ tag) |
+                  (anjson__ld64((const void *)(uintptr_t)(eb + 8)) ^ f0) |
+                  (anjson__ld64((const void *)(uintptr_t)(eb + 16)) ^ f1);
     if (d0 == 0) {
-        uint64_t h = anjson__ld64((const void *)(uintptr_t)(eb + 24));
-        uint64_t hf = h & ~(uint64_t)15u;
-        uint64_t hw = anjson__ld64((const void *)(uintptr_t)hf);
-        uint64_t kp = (uint64_t)(uintptr_t)anjson__key_ptr(hf, hw);
-        if (anjson__key_eq_bytes((const uint8_t *)(uintptr_t)kp, key, klen))
-            return (anjson_val)(uintptr_t)h;
+        uint64_t h0 = anjson__ld64((const void *)(uintptr_t)(eb + 24));
+        if (anjson__key_mid_eq(h0, key, klen)) return (anjson_val)(uintptr_t)h0;
     }
-    uint64_t d1 = (anjson__ld64((const void *)(uintptr_t)(eb + 32)) ^ ltag) |
-                  (anjson__ld64((const void *)(uintptr_t)(eb + 40)) ^ (uint64_t)klen) |
-                  (anjson__ld64((const void *)(uintptr_t)(eb + 48)) ^ fp);
+    uint64_t d1 = (anjson__ld64((const void *)(uintptr_t)(eb + 32)) ^ tag) |
+                  (anjson__ld64((const void *)(uintptr_t)(eb + 40)) ^ f0) |
+                  (anjson__ld64((const void *)(uintptr_t)(eb + 48)) ^ f1);
     if (d1 == 0) {
-        uint64_t h = anjson__ld64((const void *)(uintptr_t)(eb + 56));
-        uint64_t hf = h & ~(uint64_t)15u;
-        uint64_t hw = anjson__ld64((const void *)(uintptr_t)hf);
-        uint64_t kp = (uint64_t)(uintptr_t)anjson__key_ptr(hf, hw);
-        if (anjson__key_eq_bytes((const uint8_t *)(uintptr_t)kp, key, klen))
-            return (anjson_val)(uintptr_t)h;
+        uint64_t h1 = anjson__ld64((const void *)(uintptr_t)(eb + 56));
+        if (anjson__key_mid_eq(h1, key, klen)) return (anjson_val)(uintptr_t)h1;
     }
     return (anjson_obj_getn)(obj, key, klen);
 }
@@ -744,80 +737,102 @@ __attribute__((noinline))
 #endif
 static anjson_val anjson__obj_getn_slow(anjson_val obj, const uint8_t *key, size_t klen) {
     uint64_t uv = (uint64_t)(uintptr_t)obj;
-    uint64_t fn = uv - 15u;
-    uint64_t tbl = fn + (uint64_t)anjson__ld32((const void *)(uintptr_t)(uv - 3u));
+    uint64_t fnp = uv & ~(uint64_t)15u;
+    uint64_t tbl = uv + (uint64_t)anjson__ld32((const void *)(uintptr_t)(uv - 3u));
     uint64_t f0 = 0, f1 = 0;
-    uint64_t tag, v2;
+    int shortk;
     if (klen <= 8) {
         if (klen >= 4) {
             uint32_t p, q;
             memcpy(&p, key, 4);
             memcpy(&q, key + klen - 4, 4);
             f0 = (uint64_t)p | ((uint64_t)q << 32);
-        } else if (klen != 0) {
-            f0 = (uint64_t)key[0] | ((uint64_t)key[klen - 1] << 8) |
-                 ((uint64_t)key[klen >> 1] << 16);
+        } else if (klen == 3) {
+            uint16_t w;
+            memcpy(&w, key, 2);
+            f0 = (uint64_t)w | ((uint64_t)key[2] << 16);
+        } else if (klen == 2) {
+            uint16_t w;
+            memcpy(&w, key, 2);
+            f0 = (uint64_t)w;
+        } else if (klen == 1) {
+            f0 = (uint64_t)key[0];
         }
-        tag = uv;
-        v2 = (uint64_t)klen;
+        shortk = 1;
     } else if (klen <= 16) {
         memcpy(&f0, key, 8);
         memcpy(&f1, key + klen - 8, 8);
-        tag = fn | ((uint64_t)klen << 48);
-        v2 = f1;
+        shortk = 0;
     } else {
         return anjson__obj_getn_long(obj, key, klen);
     }
-    uint64_t eb = tbl + (anjson__obj_slot(uv, klen, f0, f1) << 6);
+    uint64_t tag = shortk ? (fnp | (uint64_t)klen)
+                          : ((fnp | 15u) | ((uint64_t)klen << 48));
+    uint64_t eb = tbl + (anjson__obj_slot(fnp, klen, key) << 6);
     uint64_t d0 = (anjson__ld64((const void *)(uintptr_t)eb) ^ tag) |
                   (anjson__ld64((const void *)(uintptr_t)(eb + 8)) ^ f0) |
-                  (anjson__ld64((const void *)(uintptr_t)(eb + 16)) ^ v2);
-    if (d0 == 0) return (anjson_val)(uintptr_t)anjson__ld64((const void *)(uintptr_t)(eb + 24));
+                  (shortk ? 0 : (anjson__ld64((const void *)(uintptr_t)(eb + 16)) ^ f1));
+    uint64_t h0 = anjson__ld64((const void *)(uintptr_t)(eb + 24));
+    if (d0 == 0) return (anjson_val)(uintptr_t)h0;
     uint64_t d1 = (anjson__ld64((const void *)(uintptr_t)(eb + 32)) ^ tag) |
                   (anjson__ld64((const void *)(uintptr_t)(eb + 40)) ^ f0) |
-                  (anjson__ld64((const void *)(uintptr_t)(eb + 48)) ^ v2);
-    if (d1 == 0) return (anjson_val)(uintptr_t)anjson__ld64((const void *)(uintptr_t)(eb + 56));
+                  (shortk ? 0 : (anjson__ld64((const void *)(uintptr_t)(eb + 48)) ^ f1));
+    uint64_t h1 = anjson__ld64((const void *)(uintptr_t)(eb + 56));
+    if (d1 == 0) return (anjson_val)(uintptr_t)h1;
     return (anjson_obj_getn)(obj, key, klen);
 }
 ANJSON__INLINE anjson_val anjson__obj_getn(anjson_val obj, const uint8_t *key, size_t klen) {
     uintptr_t uv = (uintptr_t)obj;
     if (((uv - 7u) & 7u) != 0u) return NULL;
     if (!key && klen != 0) return NULL;
+    uint64_t fnp = uv & ~(uint64_t)15u;
     if (klen <= 8) {
-        uint64_t tbl = (uv - 15u) +
-            (uint64_t)anjson__ld32((const void *)(uintptr_t)(uv - 3u));
+        uint64_t tbl = uv + (uint64_t)anjson__ld32((const void *)(uintptr_t)(uv - 3u));
         uint64_t f0 = 0;
         if (klen >= 4) {
             uint32_t p, q;
             memcpy(&p, key, 4);
             memcpy(&q, key + klen - 4, 4);
             f0 = (uint64_t)p | ((uint64_t)q << 32);
-        } else if (klen != 0) {
-            f0 = (uint64_t)key[0] | ((uint64_t)key[klen - 1] << 8) |
-                 ((uint64_t)key[klen >> 1] << 16);
+        } else if (klen == 3) {
+            uint16_t w;
+            memcpy(&w, key, 2);
+            f0 = (uint64_t)w | ((uint64_t)key[2] << 16);
+        } else if (klen == 2) {
+            uint16_t w;
+            memcpy(&w, key, 2);
+            f0 = (uint64_t)w;
+        } else if (klen == 1) {
+            f0 = (uint64_t)key[0];
         }
-        uint64_t eb = tbl + (anjson__obj_slot(uv, klen, f0, 0) << 6);
-        uint64_t d0 = (anjson__ld64((const void *)(uintptr_t)eb) ^ (uint64_t)uv) |
-                      (anjson__ld64((const void *)(uintptr_t)(eb + 8)) ^ f0) |
-                      (anjson__ld64((const void *)(uintptr_t)(eb + 16)) ^ (uint64_t)klen);
+        uint64_t eb = tbl + (anjson__obj_slot(fnp, klen, key) << 6);
+        uint64_t tag = fnp | (uint64_t)klen;
+        uint64_t d0 = (anjson__ld64((const void *)(uintptr_t)eb) ^ tag) |
+                      (anjson__ld64((const void *)(uintptr_t)(eb + 8)) ^ f0);
         if (d0 == 0) return (anjson_val)(uintptr_t)anjson__ld64((const void *)(uintptr_t)(eb + 24));
+        uint64_t d1 = (anjson__ld64((const void *)(uintptr_t)(eb + 32)) ^ tag) |
+                      (anjson__ld64((const void *)(uintptr_t)(eb + 40)) ^ f0);
+        if (d1 == 0) return (anjson_val)(uintptr_t)anjson__ld64((const void *)(uintptr_t)(eb + 56));
         return anjson__obj_getn_slow(obj, key, klen);
     }
     if (klen > 16) {
         if (klen > 0xffffffffu) return NULL;
         return anjson__obj_getn_long(obj, key, klen);
     }
-    uint64_t fn = uv - 15u;
-    uint64_t tbl = fn + (uint64_t)anjson__ld32((const void *)(uintptr_t)(uv - 3u));
+    uint64_t tbl = uv + (uint64_t)anjson__ld32((const void *)(uintptr_t)(uv - 3u));
     uint64_t f0, f1;
     memcpy(&f0, key, 8);
     memcpy(&f1, key + klen - 8, 8);
-    uint64_t eb = tbl + (anjson__obj_slot(uv, klen, f0, f1) << 6);
-    uint64_t tag = fn | ((uint64_t)klen << 48);
+    uint64_t eb = tbl + (anjson__obj_slot(fnp, klen, key) << 6);
+    uint64_t tag = uv | ((uint64_t)klen << 48);
     uint64_t d0 = (anjson__ld64((const void *)(uintptr_t)eb) ^ tag) |
                   (anjson__ld64((const void *)(uintptr_t)(eb + 8)) ^ f0) |
                   (anjson__ld64((const void *)(uintptr_t)(eb + 16)) ^ f1);
     if (d0 == 0) return (anjson_val)(uintptr_t)anjson__ld64((const void *)(uintptr_t)(eb + 24));
+    uint64_t d1 = (anjson__ld64((const void *)(uintptr_t)(eb + 32)) ^ tag) |
+                  (anjson__ld64((const void *)(uintptr_t)(eb + 40)) ^ f0) |
+                  (anjson__ld64((const void *)(uintptr_t)(eb + 48)) ^ f1);
+    if (d1 == 0) return (anjson_val)(uintptr_t)anjson__ld64((const void *)(uintptr_t)(eb + 56));
     return anjson__obj_getn_slow(obj, key, klen);
 }
 ANJSON__INLINE anjson_val anjson__obj_get(anjson_val obj, const char *key) {
@@ -838,7 +853,7 @@ static __attribute__((noinline)) anjson_val anjson__arr_get_slow(
         uint64_t w0 = anjson__ld64((const void *)(uintptr_t)child);
         return (anjson_val)(uintptr_t)(child | (w0 & 15u));
     }
-    uint64_t tbl = fn + (w1 >> 32);
+    uint64_t tbl = fn + 15u + (w1 >> 32);
     uint64_t eb = tbl + (anjson__arr_slot(fn, idx) << 6);
     uint64_t d0 = (anjson__ld64((const void *)(uintptr_t)eb) ^ fn) |
                   (anjson__ld64((const void *)(uintptr_t)(eb + 8)) ^ (uint64_t)idx);
@@ -862,7 +877,7 @@ ANJSON__INLINE anjson_val anjson__arr_get_slow(
         uint64_t w0 = anjson__ld64((const void *)(uintptr_t)child);
         return (anjson_val)(uintptr_t)(child | (w0 & 15u));
     }
-    uint64_t tbl = fn + (w1 >> 32);
+    uint64_t tbl = fn + 15u + (w1 >> 32);
     uint64_t eb = tbl + (anjson__arr_slot(fn, idx) << 6);
     uint64_t d0 = (anjson__ld64((const void *)(uintptr_t)eb) ^ fn) |
                   (anjson__ld64((const void *)(uintptr_t)(eb + 8)) ^ (uint64_t)idx);
