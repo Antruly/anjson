@@ -506,10 +506,27 @@ int main(void) {
                   anjson_arr_get(darr, 999999) == NULL &&
                   anjson_arr_get(NULL, 0) == NULL,
               "arr bounds/NULL");
+        {
+            const char *bj = "[1,\"x\"]";
+            int64_t bd = anjson_parse((const uint8_t *)bj, strlen(bj), NULL);
+            anjson_val br = anjson_doc_root(bd);
+            CHECK(anjson_arr_get(br, 1) != NULL &&
+                      anjson_val_type(anjson_arr_get(br, 1)) ==
+                          ANJSON_TYPE_STRING &&
+                      anjson_arr_get(br, 2) == NULL &&
+                      anjson_arr_get(br, 3) == NULL &&
+                      anjson_arr_get(br, 4) == NULL,
+                  "arr short bounds idx1..3");
+            anjson_free(bd);
+        }
         CHECK(anjson_arr_get(dobj, 0) == NULL, "arr_get on object");
-        CHECK(anjson_arr_get_first(anjson_obj_get(dr, "empty_arr")) == NULL &&
-                  anjson_arr_get_last(anjson_obj_get(dr, "empty_arr")) == NULL,
-              "empty arr first/last");
+        anjson_val dempty = anjson_obj_get(dr, "empty_arr");
+        CHECK(anjson_arr_get_first(dempty) == NULL &&
+                  anjson_arr_get_last(dempty) == NULL &&
+                  anjson_arr_get(dempty, 1) == NULL &&
+                  anjson_arr_get(dempty, 2) == NULL &&
+                  anjson_arr_get(dempty, 3) == NULL,
+              "empty arr first/last/bounds");
         const char *sj = "[{\"a\":1},[2,3],4,{\"b\":[5,6]},7]";
         int64_t sd = anjson_parse((const uint8_t *)sj, strlen(sj), NULL);
         anjson_val sr = anjson_doc_root(sd);
@@ -749,6 +766,36 @@ int main(void) {
               "long string copy");
         free(lbuf);
         anjson_free(lsd);
+        /* key and string longer than the 16-bit packed length sentinel */
+        size_t lklen = 66000, lvlen = 66000;
+        char *lj = (char *)malloc(2 * lklen + 32);
+        char *lk = (char *)malloc(lklen + 1);
+        CHECK(lj != NULL && lk != NULL, "long key buffers");
+        memset(lk, 'K', lklen); lk[lklen] = 0;
+        size_t lp = 0;
+        lj[lp++] = '{'; lj[lp++] = '"';
+        memset(lj + lp, 'K', lklen); lp += lklen;
+        lj[lp++] = '"'; lj[lp++] = ':'; lj[lp++] = '"';
+        memset(lj + lp, 'V', lvlen); lp += lvlen;
+        lj[lp++] = '"'; lj[lp++] = '}'; lj[lp] = 0;
+        int64_t lkd = anjson_parse((const uint8_t *)lj, lp, NULL);
+        anjson_val lkr = anjson_doc_root(lkd);
+        anjson_val lkv = anjson_obj_getn(lkr, (const uint8_t *)lk, lklen);
+        CHECK(lkv != NULL && anjson_str_len(lkv) == (int64_t)lvlen,
+              "long key lookup and long string len");
+        sp = anjson_str_data(lkv, &sn);
+        CHECK(sp != NULL && sn == lvlen && sp[0] == 'V' && sp[lvlen - 1] == 'V',
+              "long string data > 65534");
+        anjson_obj_iter lkit;
+        CHECK(anjson_obj_iter_init(lkr, &lkit) == true, "long key iter init");
+        anjson_kv lkkv;
+        CHECK(anjson_obj_iter_next_kv(&lkit, &lkkv) == 1 &&
+                  lkkv.key_len == lklen && lkkv.key[0] == 'K' &&
+                  lkkv.key[lklen - 1] == 'K',
+              "long key iteration");
+        anjson_free(lkd);
+        free(lj);
+        free(lk);
 
         /* fast-parser small ASCII doc */
         const char *fj = "{\"a\":\"x\\ny\",\"b\":[\"z\",1],\"c\":{\"d\":true}}";
@@ -948,6 +995,129 @@ int main(void) {
                 free(lj);
                 anjson_free(lg);
             }
+        }
+        /* arr_get index boundaries with container children (indices 0..3) */
+        {
+            const char *aj4 = "[[1],[1,2],[1,2,3],[1,2,3,4],[9],10]";
+            int64_t ad4 = anjson_parse((const uint8_t *)aj4, strlen(aj4), NULL);
+            anjson_val ar4 = anjson_doc_root(ad4);
+            CHECK(anjson_arr_len(ar4) == 6, "nested arr len");
+            anjson_val e1 = anjson_arr_get(ar4, 1);
+            CHECK(e1 != NULL && anjson_arr_len(e1) == 2 &&
+                      anjson_val_u64(anjson_arr_get(e1, 1), 0) == 2,
+                  "arr_get idx1 nested");
+            anjson_val e2 = anjson_arr_get(ar4, 2);
+            CHECK(e2 != NULL && anjson_arr_get_last(e2) != NULL &&
+                      anjson_val_u64(anjson_arr_get_last(e2), 0) == 3,
+                  "arr_get idx2 nested");
+            anjson_val e3 = anjson_arr_get(ar4, 3);
+            CHECK(e3 != NULL && anjson_val_u64(anjson_arr_get(e3, 3), 0) == 4,
+                  "arr_get idx3 nested");
+            CHECK(anjson_arr_get(ar4, 4) != NULL &&
+                      anjson_arr_get(ar4, 6) == NULL &&
+                      anjson_arr_get(ar4, (size_t)-1) == NULL,
+                  "arr_get bounds");
+            anjson_val e0 = anjson_arr_get(ar4, 0);
+            CHECK(e0 != NULL && anjson_arr_len(e0) == 1 &&
+                      anjson_val_u64(anjson_arr_get_first(e0), 0) == 1,
+                  "arr_get idx0 nested");
+            anjson_free(ad4);
+        }
+        /* key length fingerprints (1..65), long-key collisions, duplicates,
+           mutable key buffers and decode-once cache fallback */
+        {
+            size_t jcap = 200000;
+            char *kj = (char *)malloc(jcap);
+            uint8_t *valbuf = (uint8_t *)malloc(jcap);
+            CHECK(kj != NULL && valbuf != NULL, "key test alloc");
+            if (kj && valbuf) {
+                char *q = kj;
+                *q++ = '{';
+                int nk = 0;
+                static const size_t lens[] = {1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 32, 33, 64, 65};
+                for (size_t li = 0; li < sizeof(lens) / sizeof(lens[0]); li++) {
+                    size_t L = lens[li];
+                    if (nk++) *q++ = ',';
+                    *q++ = '"';
+                    for (size_t j = 0; j < L; j++) *q++ = (char)('a' + (j % 26));
+                    *q++ = '"';
+                    q += sprintf(q, ":%zu", L);
+                }
+                /* two long keys sharing first 8 and last 8 bytes */
+                const char *la = "prefix__AAAA__middle__BBBB__suffix__11111111";
+                const char *lb = "prefix__AAAA__other___BBBB__suffix__11111111";
+                *q++ = ','; *q++ = '"';
+                size_t lalen = strlen(la);
+                memcpy(q, la, lalen); q += lalen;
+                q += sprintf(q, "\":101");
+                *q++ = ','; *q++ = '"';
+                size_t lblen = strlen(lb);
+                memcpy(q, lb, lblen); q += lblen;
+                q += sprintf(q, "\":102");
+                *q++ = ','; q += sprintf(q, "\"dup\":201,\"dup\":202");
+                *q++ = ','; *q++ = '"';
+                q += sprintf(q, "mnop\":301,\"mnoq\":302");
+                *q++ = ','; *q++ = '"';
+                q += sprintf(q, "a\\u0000b\":401,\"a\\u0000c\":402");
+                *q++ = '}';
+                int64_t kd = anjson_parse((const uint8_t *)kj, (size_t)(q - kj), NULL);
+                anjson_val kr = anjson_doc_root(kd);
+                CHECK(kd > 0 && kr != NULL, "key parity parse");
+                for (size_t li = 0; li < sizeof(lens) / sizeof(lens[0]); li++) {
+                    size_t L = lens[li];
+                    for (size_t j = 0; j < L; j++) valbuf[j] = (uint8_t)('a' + (j % 26));
+                    anjson_val kv = anjson_obj_getn(kr, valbuf, L);
+                    CHECK(kv != NULL && anjson_val_u64(kv, 0) == L,
+                          "key length fingerprint lookup");
+                }
+                /* fresh buffer copy of a long key hits the fallback path safely */
+                memcpy(valbuf, la, lalen);
+                anjson_val lv = anjson_obj_getn(kr, valbuf, lalen);
+                CHECK(lv != NULL && anjson_val_u64(lv, 0) == 101,
+                      "long key cache hit");
+                memcpy(valbuf, lb, lblen);
+                lv = anjson_obj_getn(kr, valbuf, lblen);
+                CHECK(lv != NULL && anjson_val_u64(lv, 0) == 102,
+                      "long key collision rejected");
+                CHECK(anjson_val_u64(anjson_obj_get(kr, "dup"), 0) == 201,
+                      "duplicate key first wins");
+                uint8_t mb[5] = {'m', 'n', 'o', 'p', 0};
+                CHECK(anjson_val_u64(anjson_obj_getn(kr, mb, 4), 0) == 301,
+                      "mutable key buffer mnop");
+                mb[3] = 'q';
+                CHECK(anjson_val_u64(anjson_obj_getn(kr, mb, 4), 0) == 302,
+                      "mutable key buffer mnoq");
+                mb[0] = 'z';
+                CHECK(anjson_obj_getn(kr, mb, 4) == NULL,
+                      "mutable key buffer miss");
+                static const uint8_t nulb[3] = {'a', 0, 'b'};
+                static const uint8_t nulc[3] = {'a', 0, 'c'};
+                CHECK(anjson_val_u64(anjson_obj_getn(kr, nulb, 3), 0) == 401 &&
+                          anjson_val_u64(anjson_obj_getn(kr, nulc, 3), 0) == 402,
+                      "embedded NUL key lookup");
+                /* long key above the cache limit (65534) uses fallback scan */
+                size_t biglen = 70000;
+                char *bj = (char *)malloc(biglen + 32);
+                CHECK(bj != NULL, "big key alloc");
+                if (bj) {
+                    char *bq = bj;
+                    *bq++ = '{'; *bq++ = '"';
+                    memset(bq, 'q', biglen); bq += biglen;
+                    *bq++ = '"'; bq += sprintf(bq, ":77}");
+                    int64_t bd = anjson_parse((const uint8_t *)bj, (size_t)(bq - bj),
+                                              NULL);
+                    anjson_val br = anjson_doc_root(bd);
+                    memset(valbuf, 'q', biglen);
+                    CHECK(bd > 0 && br != NULL &&
+                              anjson_val_u64(anjson_obj_getn(br, valbuf, biglen), 0) == 77,
+                          "huge key fallback lookup");
+                    anjson_free(bd);
+                    free(bj);
+                }
+                anjson_free(kd);
+            }
+            free(kj);
+            free(valbuf);
         }
         printf("dom/iter/pointer: access/identifiers/iterators/RFC6901 ok\n");
     }

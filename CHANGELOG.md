@@ -79,6 +79,10 @@ Entries are generated from conventional commit subjects.
   for bit patterns, SWAR validated string copying, single-check key emission
   and mutable compact borrowed output. Fixed binary-to-decimal formatting for
   irregular powers of two (e.g. `2^64` now matches yyjson byte for byte).
+- Compact the C ABI DOM into 16/32-byte fast value records with a copied key
+  arena, a per-document 8 KiB lookup table, branch-free inline iterators,
+  inline document root access and a negative pointer cache.
+- Use BMI1 `bextr` for fast-value record delta extraction when available.
 - Optimize the standard-corpus C API path: resolve pointer paths directly on
   the raw DOM arena, cache query prefixes per document, remove the old
   segment-table cache from the hot path, and trim object key scans.

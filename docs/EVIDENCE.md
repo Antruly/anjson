@@ -358,6 +358,8 @@ byte-identical between anjson and yyjson.  The slow `(1,3)` pair is included.
 | `results/json_builder_baseline.json` | Existing builder benchmark raw rounds and output checks | `6c8bc443b40df5b5769ba2ad99b51eaeef36990d1e33976bf000379d365820cf` |
 | `results/evidence_writer_mutable.json` | Writer/mutable evidence: method, per-corpus iters, 3 configs, 4 workloads, min/median/p10/p90, raw per-round samples, output hashes/checks, anomalies | `e0ffa48232031afe35d9e7ef2b4d58dfdebfe37ad40749c9df6b81a688a4637f` |
 | `results/evidence_writer_mutable_samples.csv` | 5,805 raw round rows for doc_write compact/pretty, mutable parse/modify, and synthetic mutable build | `4c2930882963930661a490856046f982a23750765ea0a46cd06211a0023b6837` |
+| `results/dom_access_evidence.json` | DOM access/iteration/pointer benchmark method, 12 corpora, 48 cells min/median/p10/p90, raw round samples, checksums, hashes | `2abe335184dcaccc71e60179e85c22019b7792684c978c81f42034a0af0b909f` |
+| `results/dom_access_evidence_samples.csv` | 4,320 raw DOM access round rows | `f45d9108b8c3ab9972b18321c07acdf6fd6c325d78c255250bd5867db853616a` |
 
 Make targets added: `make fetch-corpora`, `make evidence-suites`,
 `make bench-evidence` (in addition to existing targets).  `make check` (including
@@ -555,3 +557,45 @@ build/write/total `2312.9 / 1391.0 / 3797.0`; anjson native
   and output-free timing columns.  The mutable probe appends a new subtree
   rather than replacing existing keys because `put` ordering differs between
   libraries.  No corpus, iteration count or raw sample was discarded.
+## 11. DOM access, iteration and RFC 6901 JSON Pointer C ABI (2026-12-22)
+
+Read-only DOM access, stack iterators and `anjson_ptr_get` were added to the
+C ABI (`include/anjson.h`, `src/capi.anl`) with optional header inline fast
+paths. Correctness: `tests/dom_access_yyjson_parity.py` compares **234 paths**
+(195 corpus paths: 39 each on twitter/citm/canada/34k/5m, including misses and
+escaped syntax; plus 39 handcrafted edge paths) against yyjson 0.13.0
+(`yyjson_ptr_getx`): 234/234 aligned; documented argument difference:
+`anjson_ptr_get(doc, NULL, 0)` returns root while `yyjson_ptr_getn(root, NULL,
+0)` rejects NULL. `tests/capi_smoke.py` (1,316 checks) and
+`tests/capi_c_smoke.c` (283 checks, run in both inline and
+`ANJSON_NO_FAST_INLINE` ABI-only modes) cover objects/arrays/nesting/empty
+containers/duplicate keys/Unicode+escaped+NUL keys/escaped+long strings/
+numbers/bool/null/raw/iterator order/pointer boundaries, mixed inline/exported
+handles, nested `arr_get` bounds at indices 0..6, key lengths 1..65, long keys
+sharing first/last bytes, mutable key buffers, embedded NUL keys and a
+>65534-byte key fallback.
+
+Performance evidence uses the same 12 standard+representative manifest corpora
+as above (SHA-256 verified) and the shared C harness
+`tests/bench/cabi/dom_access_bench.c`; full table, method, hashes and failed
+cells are in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md#dom-access-iteration-and-json-pointer-c-abi-testsbenchbench_dom_accesspy).
+Protocol: 3 alternating passes x 15 rounds per corpus, pinned to one P-core
+(CPU 0), per-corpus iteration counts from the manifest for
+whole-document traversal (`obj`/`arr`), 20-50 paths per corpus for `ptr`
+(hits+misses), 15,000 8-op sets/round for `acc`; checksums identical between
+libraries and across rounds. Raw data: `results/dom_access_evidence.json`
+(sha256 `2abe335184dcaccc71e60179e85c22019b7792684c978c81f42034a0af0b909f`) and `results/dom_access_evidence_samples.csv` (4,320 rows;
+sha256 `f45d9108b8c3ab9972b18321c07acdf6fd6c325d78c255250bd5867db853616a`). Host load average was [6.63, 6.74, 6.92] to [6.67, 6.71, 6.89].
+
+Measured outcome: **46 / 48 cells <= 0.769x** (ptr 12/12,
+obj 11/12, arr 11/12, acc 12/12).
+Failed cells: `citm/obj` (0.776x / 0.765x); `citm/arr` (0.824x / 0.759x).
+Worst median ratio 0.765x at
+`citm/obj`; worst min
+0.824x at `citm/arr`.
+Object lookup uses a 2048-slot 2-way per-document cache with a key-address/FN
+slot hint, exact content fingerprints and SSE2 middle-byte checks for long
+keys; cache collisions/moved buffers fall back to the scan path. `ptr` wins
+come from the per-document pointer cache versus uncached yyjson pointer
+resolution. No universal superiority is claimed; failures and limits are
+reported as measured.

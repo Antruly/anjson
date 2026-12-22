@@ -225,8 +225,27 @@ exported symbols remain available to FFI/ctypes. Value handles returned by
 either path may be passed to exported symbols; iterator structs must be used
 with one consistent path (the inline layout and exported layout differ), and
 value handles may carry a low-bit type tag inside the header path. The header
-inline layout reads internal document/proxy records and is not a stable binary
+inline layout reads internal fast value records and is not a stable binary
 format; use the exported ABI for long-term portability.
+
+Implementation notes for the header inline fast path (internal, not a stable
+ABI):
+- Fast value (FN) records are allocated lazily per document in a 16/32-byte
+  layout; `obj_len`/`arr_len`/`str_*`/iterators all read these records.
+- Object lookup uses a per-document 2048-slot, 2-way cache (64-byte slots,
+  128 KiB) built with the FN table. The slot hint mixes the low 32 bits of the
+  caller key address and the container FN address (computed before loading key
+  bytes); entries store the container handle plus key length, and exact key
+  fingerprints (for keys up to 16 bytes the first/last bytes are exact; for
+  longer keys the middle bytes are compared with SSE2 when available). Key
+  content is always verified before returning a cached handle, so changing a
+  key buffer in place, moving it to a new address, or a slot collision safely
+  falls back to the shared-library scan path. Long keys up to 65534 bytes are
+  cached; longer keys bypass the cache. Cache reuse depends on the caller key
+  address; this is a property of the optimization and not part of the exported
+  ABI contract.
+- `ANJSON_NO_FAST_INLINE` removes all of the above inline code and calls the
+  exported symbols only; both paths return interchangeable value handles.
 
 Pointer parity was tested against yyjson 0.13.0 with
 `tests/dom_access_yyjson_parity.py` (234 paths total: 195 corpus paths across five
@@ -725,15 +744,32 @@ same-source benchmark comparison.
 
 - **Opaque handle carrier.** The id returned to C is a `bytes` handle whose
   data block (9152 bytes) stores the DOM handle, input `bytes` handle, cached
-  DOM/input addresses, lazily allocated proxy/side pools, chunks for decoded
-  escaped bytes, a per-document pointer cache, an aligned 256-slot object
-  lookup table with a small trailer of per-document constants (doc/proxy/DOM
-  bases), and the existing path-prefix cache. `free` releases decoded chunks,
-  proxy/side pools, pointer cache, DOM handle, input buffer and carrier.
-  `parse_result` pins the parsed input in native builds, so the input copy
-  must stay alive until `free`. The pooled proxy records carry side pointers,
-  table pointers, packed short string pointer/length pairs, or node addresses;
-  they are read only by the header inline path and exported C ABI helpers.
+  DOM/input addresses, the lazily built fast-value-node base address, the
+  per-document lookup-table base, the pointer cache handles, and the inline
+  path-prefix cache. `free` releases the fast-value block and its chunks,
+  pointer cache, DOM handle, input buffer and carrier. `parse_result` pins the
+  parsed input in native builds, so the input copy must stay alive until
+  `free`.
+- **Fast value nodes (FN) and lookup table.** The first DOM access
+  materializes a per-document block mirroring the DOM nodes as 16-byte leaf
+  records and 32-byte container records. Each record starts with a packed
+  head word (kind, flag, next/key byte delta and 28-bit key length) and a
+  payload word; object keys are copied once into an aligned key arena inside
+  the block. Strings use a packed `ptr48 | (len << 48)` payload with a
+  `0xffff` sentinel for lengths >= 65535 (length stored at `ptr - 8`).
+  Containers add a third word with the key byte delta and first-child tag and
+  a fourth word with the precomputed first-child value handle (0 when empty);
+  container handles end in 14 (array) or 15 (object), and the exported and
+  inline fast paths use those low bits to address the record payload without
+  re-masking every call. A per-document 8 KiB lookup table (128 slots x 2
+  entries x 32 B) caches object and array results: short object keys (<= 8
+  bytes) compare the object handle, 64-bit key fingerprint and length; keys
+  of 9..16 bytes compare the record tag, length and a 128-bit fingerprint;
+  longer keys store the length and a 64-bit first/last fingerprint and verify
+  the stored key bytes on a match. Array entries store the record address and
+  index; `arr_get(0)` reads the first-child handle directly. The header inline
+  path and exported helpers read and populate the same table with matching
+  semantics.
 - **Temporary path buffers.** Each query copies the C path into a temporary
   `bytes` handle (via `bytes.new_from_raw`), takes a short-lived
   `bytes.as_string` view, calls the corresponding `anjson` function, and frees
