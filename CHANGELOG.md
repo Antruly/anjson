@@ -9,6 +9,11 @@ Entries are generated from conventional commit subjects.
 
 ### Changed
 
+- Outline minified fast-parser container-close bookkeeping (array table
+  candidates and object key hashing) into a helper, and split hashed/unhashed
+  C API query member scans into separate loops with an inlined fast-key matcher.
+- Add a SWAR short-decimal fast path to the number parser for non-negative
+  decimals with up to eight fractional digits.
 - Outline cold complex string decoding helpers from the minified fast parser.
 - Streamline the minified fast parser loop and container close handling,
   removing the mode flag and redundant separator reloads.
@@ -16,6 +21,11 @@ Entries are generated from conventional commit subjects.
 
 ### Performance
 
+- Record the latest 12-corpus real read/query evidence round (3 passes x 15
+  rounds): 8/12 corpora meet all four C API native read/query metrics at
+  <=0.769x of yyjson native; citm/github_openapi query and
+  natural_earth_places/vega_flights parse remain above target as measured in
+  `docs/EVIDENCE.md` section 10.
 - Optimize the standard-corpus C API path: resolve pointer paths directly on
   the raw DOM arena, cache query prefixes per document, remove the old
   segment-table cache from the hot path, and trim object key scans.
