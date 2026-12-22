@@ -38,6 +38,14 @@ anjson 在单个无依赖 AnLang 模块 `src/anjson.anl` 中实现了完整的�
   分段遍历，并显式返回 fallback；`value_type` 返回根类型。
 - **写入与格式化**：`escape`、`quote`、`unescape_or`、`minify_or`、`pretty_or` 使用
   紧凑 `bytes.*` 缓冲与 SIMD 分块扫描；无空白的 `minify_or` 直接返回原串。
+- **读取模式（C ABI）**：`anjson_parse_ex` 支持与 yyjson 位布局一致的 flags
+  0..14（INSITU、STOP_WHEN_DONE、尾随逗号、注释、inf/nan、NUMBER_AS_RAW、非法
+  Unicode、BIGNUM_AS_RAW、BOM、扩展数字/转义/空白、单引号字符串、无引号 key、
+  未转义控制字符与复合 JSON5 flags）；`anjson_parse_insitu` 原地解析可写输入
+  （字符串 NUL 终止、原地反转义，与 yyjson INSITU 语义一致）；
+  `anjson_pool_init/parse/reset/free/used` 使用调用方固定 arena，free 为 O(1)；
+  `anjson_path_raw` 读取 raw 数字 token。详见 [`docs/C_API.md`](docs/C_API.md)。
+  可变 DOM、DOM writer 与 allocator 回调尚未实现。
 - **原生 C JSON builder/写入器**：`src/builder.anl` 提供流式紧凑 JSON 构建器
   （C ABI 的 `anjson_builder_*`）：对象/数组、转义键/字符串（嵌入 NUL、`\u00XX`/短
   转义）、完整 64 位整数、与 yyjson 一致的有限浮点格式、粘性状态错误、可复用 reset
@@ -74,9 +82,10 @@ make builder-test          # 运行 JSON builder 的 ctypes 与 C11 smoke 测试
 make doc-writer-test       # 运行解析 DOM 写入器 ctypes/C11 smoke 与语料字节 parity
 make mutable-test          # 运行可变 DOM ctypes/C11 smoke 测试
 make mutable-diff-test     # 运行可变 DOM 对 yyjson 的差分输出测试
+make read-modes-test       # 运行 INSITU/pool/flags 的 ctypes 与 C11 smoke 测试
 make yyjson-compat         # 构建 yyjson 兼容子集动态库（build/libanjson_yyjson.so）
 make yyjson-compat-test    # 运行 yyjson 兼容子集 C11 smoke 与符号检查
-make test                  # check/build + parity（113 用例）+ smoke + C API/builder/writer/mutable 测试
+make test                  # check/build + parity（113 用例）+ smoke + C API/builder/writer/mutable/read-modes/JSONTestSuite/fuzz 测试
 make bench                 # DOM/校验/查询/写入基准（yyjson 可选）
 make bench-cabi            # C ABI / FFI 开销基准（重建 lib；不加入 CI）
 make bench-json-builder    # HttpArena /json builder 基准对比 yyjson（docs/JSON_BUILDER.md）
@@ -134,8 +143,8 @@ JSON_LIBS_DIR ?= /home/zwy/projects/anjson-refs
 ## C ABI / 其他语言调用
 
 `make lib` 使用 `anlangc build --shared` 构建 `build/libanjson.so`。
-`src/capi.anl`（`(module anjson.capi)`）导出 72 个公开 C 符号（12 个解析/查询/校验/
-minify + 28 个 builder/写入器 + 32 个 DOM 访问/迭代/Pointer；另有 3 个内部
+`src/capi.anl`（`(module anjson.capi)`）导出 139 个公开 C 符号（解析/查询/读取模式/校验/
+minify、builder、写入器、可变 DOM、DOM 访问/迭代与 Pointer；另有 3 个内部
 `anjson__*` 辅助符号供头文件内联路径使用），声明见
 [`include/anjson.h`](include/anjson.h)，完整参考见
 [`docs/C_API.md`](docs/C_API.md)，builder 与 HttpArena 基准见
@@ -319,18 +328,30 @@ Pre-1.0，仍在开发中。在 Linux x86_64 与固定 AnLang 工具链快照下
 （`make capi-test`，含内联与 `ANJSON_NO_FAST_INLINE` 纯 ABI 两种 C11 构建）、JSON builder 的 ctypes/C11 smoke（`make builder-test`）、
 解析 DOM 写入器 ctypes/C11 smoke 与 42 项语料 parity（`make doc-writer-test`）、
 可变 DOM ctypes/C11 smoke 与 C11 yyjson_mut 差分校验（`make mutable-test`、`make mutable-diff-test`）、
+INSITU/pool/flags 的 ctypes+C11 测试（`make read-modes-test`）、
 DOM 访问/JSON Pointer 的 yyjson 对照（`make dom-access-parity`，234 条路径：195 条语料路径 + 39 条边界路径）、
 yyjson 兼容子集 C11 smoke（`make yyjson-compat-test`）、
 JSONTestSuite 一致性（318 文件：95 `y_`、188 `n_`、35 `i_`；
 `y_`/`n_` 全部通过，318/318 与原生 AnLang 模块一致，记录运行中 `i_` 与 yyjson 默认
 差异为 0）、10k/100k 层数组与对象深嵌套、差分 fuzz（2000 用例，seed 20261221，另加
-200 用例 ASan 批次；崩溃/一致性/释放失败均为 0），以及含 `make bench-corpora` 的基准
-harness。已知限制与编译器原语缺口见 [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) 与
-[`docs/VALIDATION.md`](docs/VALIDATION.md)。最新 12 个真实语料的 read/query 证据轮
+200 用例 ASan 批次；崩溃/一致性/释放失败均为 0）、3,240 对 yyjson flags 差分
+（bits 0..14 接受/值差异 0），以及含 `make bench-corpora` 的基准
+harness。最新 12 个真实语料的 read/query 证据轮
 （3 passes x 15 rounds，主机负载 ~10.3-11.3）记录在
-[`docs/EVIDENCE.md`](docs/EVIDENCE.md) 第 10 节：8/12 语料四项 C API native
+[`docs/EVIDENCE.md`](docs/EVIDENCE.md) 第 12 节：8/12 语料四项 C API native
 read/query 指标 ≤0.769x yyjson native；其余未达项（citm/github_openapi query、
-natural_earth_places 与 vega_flights parse）按实测记录。
+natural_earth_places 与 vega_flights parse）按实测记录。基线证据在
+`results/evidence_insitu_pool.json/.csv` 与 [`docs/EVIDENCE.md`](docs/EVIDENCE.md) §13，
+最新一轮在 `results/evidence_insitu_pool_opt3.json/.csv` 与 §16（3 passes × 15 rounds；
+§15 为 cached-window 轮，§14 为 follow-up 轮）。12 个代表语料中 insitu 与 pool 均 0/12 全部指标达到
+≤0.769x（部分指标通过 14/60 与 16/60）；parse 与全流程指标仍未达。同口径
+探针中 5MB 峰值 RSS：native 12184 KB <= yyjson-default 12188 KB、insitu
+11888 <= yyjson-insitu 12168 KB；pool 12140 vs yyjson-pool 11848 KB 本轮
+未达（较早探针 11836 vs 12004 KB，存在波动）。34KB 独立 native free 本轮
+保存重跑最小值 44 ns（较早探针 37 ns，负载下 37-61 ns；目标 45.9 ns），
+pool free 为 O(1) 20-31 ns。已知限制与编译器原语缺口见
+[`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) 与
+[`docs/VALIDATION.md`](docs/VALIDATION.md)。
 
 ## 文档
 

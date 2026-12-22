@@ -100,6 +100,214 @@ normally. The hand-written C validation and formatting controls
 (`bench_c_valid.c`, `bench_c_ops.c`) are bundled in `tests/bench/json/` and are
 always compiled.
 
+## INSITU / pool / read-flags round (this change)
+
+New C ABI read modes (`anjson_parse_ex`, `anjson_parse_insitu`,
+`anjson_pool_*`, `anjson_path_raw`) and read flags bits 0..8 are documented in
+[`C_API.md`](C_API.md). The evidence harness was extended with
+`anjson-capi-insitu` and `anjson-capi-pool` configurations (same mutable-copy
+accounting and measured-minimum + 4096 B arena headroom as yyjson) and all 14
+manifest corpora were measured with 3 alternating passes x 5 rounds
+(`--no-write`; writer code paths were not changed and writer tables below are
+from the baseline run). Full per-corpus ratio and absolute-median tables,
+flags classification and raw-data hashes are in
+[`EVIDENCE.md`](EVIDENCE.md) §13 and `results/evidence_insitu_pool.json/.csv`.
+
+Median ratios (anjson / yyjson in the same run; <=0.769 is the >=30% target):
+
+| corpus | ins parse | ins free | ins p+f | ins query | ins p+q+f | pool parse | pool free | pool p+f | pool query | pool p+q+f |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `twitter` | 1.31 | 1.06 | 1.30 | 0.71 | 1.86 | 2.71 | 0.89 | 2.71 | 0.72 | 1.83 |
+| `citm` | 1.08 | 2.11 | 1.06 | 0.73 | 1.63 | 1.05 | 0.54 | 1.05 | 0.68 | 1.67 |
+| `canada` | 1.13 | 1.13 | 1.11 | 0.32 | 1.10 | 1.15 | 0.64 | 1.15 | 0.39 | 1.14 |
+| `34k` (stress) | 1.39 | 1.17 | 1.38 | 0.44 | 1.50 | 1.37 | 0.75 | 1.37 | 0.44 | 1.41 |
+| `5m` (stress) | 0.33 | 0.88 | 0.41 | 0.34 | 0.38 | 0.41 | 0.48 | 0.41 | 0.31 | 0.33 |
+
+**Status: the all-metrics <=0.769x target is not met.** Only 1/14 corpora
+passes all five insitu metrics (`npm_typescript`) and 1/14 (`5m`) passes all
+five pool metrics; parse and parse+free miss on whitespace/string-heavy corpora
+(twitter/citm/github/geojson/natural_earth/gemoji/npm_cli etc.) because the
+in-place parser is slower than yyjson-insitu/pool (loop/scanning and fallback
+escaped/high-byte decoding). Query-only ratios meet <=0.769x on most corpora
+(including 34k/canada/twitter/citm and most third-party corpora), 5m
+insitu/pool pass all five metrics, and pool free is O(1). All misses are listed
+in EVIDENCE §13.1 without changing inputs, iteration counts or methodology.
+
+Default-mode measurements: the 34KB single free was `58.6 ns` in an isolated
+`taskset -c 0` native loop (`47.5 us` parse; tiny `{}` free `38.8 ns`), above
+the 45.9 ns absolute target; the 3x5 loaded harness median was `111.0 ns`
+(`yyjson-native 130.3 ns`). Root cause: one ~130 KB slab free through the
+AnLang runtime (`bytes.free`) plus dispatch, with a ~38.8 ns single-free floor;
+pool free is a 48.0 ns O(1) reset. 5MB peak RSS (KB, same run):
+anjson baseline 12180 / native 12216 / insitu 12144 / pool 12144 vs yyjson
+default 11856 / insitu 12188 / pool 12196. Insitu/pool meet the <=12172 KB
+bound; default is 324 KB above yyjson-default in this run (5 MB input copy +
+~0.52 MB node vector; earlier baseline measured 12180 for both, so run variance
+is part of the difference). Recorded as an unmet default-RSS target.
+
+Read-mode validation: `make read-modes-test` (ctypes 947 checks + C11 3376
+checks; 34k-mmap guard pages, exact-length sentinel, unaligned input, pool
+1000-cycle VmRSS delta 0 KB), JSONTestSuite 318 files in default/INSITU/pool
+modes (y 95/95, n 188/188, i 6/29, 0 mode mismatches), 1,360-pair flag
+differential vs yyjson (0 acceptance/value diffs; bits 9..14 / JSON5 were
+rejected in that earlier round and are implemented in the follow-up round
+below), parity 113, fuzz 2000 normal + 200 ASan.
+
+
+## INSITU / pool / read-flags follow-up round
+
+This round keeps the same corpora, iteration counts and protocol as §13 of
+[`EVIDENCE.md`](EVIDENCE.md) (3 alternating passes x 5 rounds, `taskset -c 0`,
+`ulimit -v 2000000`, `--no-write`); raw samples are
+`results/evidence_insitu_pool_final.json/.csv` and the full table is in
+EVIDENCE §14. Host load was `[7.8, 8.42, 8.54]` -> `[10.2, 8.92, 8.69]`,
+anomalies 0. Code changes: single-load 32-byte simple number scans, SIMD
+whitespace/trivia and 32-byte UTF-8 validation, 32-byte quote/high-byte cache,
+length-based DOM capacity, conditional array-table construction, tighter
+untracked-vector small-document blob, and extended read flags bits 9..14.
+
+Median ratios (anjson / yyjson, same run; <=0.769 target):
+
+| corpus | class | ins parse | ins free | ins p+f | ins query | ins p+q+f | pool parse | pool free | pool p+f | pool query | pool p+q+f | default parse | default p+f | ins | pool |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `twitter` | standard | 1.54 | 0.94 | 1.49 | 0.68 | 1.80 | 1.72 | 0.62 | 1.72 | 0.70 | 1.83 | 0.80 | 0.76 | 1/5 | 2/5 |
+| `citm` | standard | 1.63 | 1.03 | 1.53 | 1.32 | 1.61 | 1.61 | 0.59 | 1.61 | 1.37 | 1.66 | 0.72 | 0.68 | 0/5 | 1/5 |
+| `canada` | standard | 0.81 | 0.87 | 0.82 | 0.27 | 0.83 | 0.83 | 0.29 | 0.83 | 0.29 | 0.82 | 0.85 | 0.85 | 1/5 | 2/5 |
+| `github_openapi` | representative | 1.07 | 1.27 | 1.07 | 1.04 | 1.13 | 1.17 | 0.26 | 1.17 | 1.14 | 1.15 | 0.53 | 0.50 | 0/5 | 1/5 |
+| `npm_react` | representative | 1.08 | 0.80 | 1.07 | 1.29 | 1.05 | 0.98 | 0.30 | 0.98 | 1.08 | 1.02 | 1.01 | 1.01 | 0/5 | 1/5 |
+| `npm_typescript` | representative | 0.61 | 0.00 | 0.60 | 0.97 | 0.60 | 1.06 | 0.27 | 1.06 | 1.17 | 1.06 | 0.64 | 0.60 | 4/5 | 1/5 |
+| `npm_webpack` | representative | 0.94 | 0.45 | 0.92 | 1.80 | 1.00 | 0.94 | 0.15 | 0.94 | 0.88 | 0.96 | 0.88 | 0.88 | 1/5 | 1/5 |
+| `npm_cli_package_lock` | representative | 1.38 | 1.04 | 1.36 | 0.81 | 1.33 | 1.35 | 0.64 | 1.35 | 0.80 | 1.34 | 0.99 | 0.94 | 0/5 | 1/5 |
+| `geojson_geo_countries` | representative | 0.79 | 0.00 | 0.75 | 0.19 | 0.75 | 1.15 | 0.23 | 1.15 | 0.20 | 1.10 | 0.76 | 0.71 | 4/5 | 2/5 |
+| `natural_earth_places` | representative | 1.66 | 0.83 | 1.59 | 0.07 | 1.16 | 1.40 | 0.43 | 1.40 | 0.23 | 1.16 | 1.30 | 1.30 | 1/5 | 2/5 |
+| `vega_flights` | representative | 1.43 | 0.74 | 1.39 | 0.33 | 1.22 | 1.28 | 0.31 | 1.28 | 0.49 | 1.31 | 1.41 | 1.41 | 2/5 | 2/5 |
+| `gemoji_emoji` | representative | 1.56 | 3.44 | 1.54 | 0.03 | 1.44 | 1.56 | 0.60 | 1.56 | 0.46 | 1.45 | 0.89 | 0.85 | 1/5 | 2/5 |
+| `34k` | stress | 1.45 | 1.33 | 1.42 | 0.49 | 1.45 | 1.40 | 0.73 | 1.40 | 0.47 | 1.45 | 1.45 | 1.45 | 1/5 | 2/5 |
+| `5m` | stress | 0.33 | 1.00 | 0.42 | 0.43 | 0.45 | 0.42 | 0.27 | 0.42 | 0.49 | 0.68 | 0.41 | 0.41 | 4/5 | 5/5 |
+
+
+**Status: the all-metrics <=0.769x target is not met on the 12 real corpora**
+(0/12 pass all five insitu and 0/12 pass all five pool; stress `5m` pool passes
+5/5, insitu `npm_typescript`/`geojson_geo_countries` pass 4/5). Absolute
+anjson times improved broadly (twitter insitu parse 827.9 -> 504.6 us, canada
+3179.4 -> 1849.6 us, geojson insitu 44557.8 -> 22455.9 us, 34k default
+107.6 -> 50.5 us), but whitespace/string-heavy parse cells and pool parse
+still miss; yyjson absolute variance also moves ratios (citm yyjson-insitu
+1189.6 -> 726.1 us moved that cell from 1.08 to 1.63). Callgrind pool-parse
+IR is now lower than yyjson on citm (0.98x) and geojson (0.88x), but wall time
+remains higher due to the `-O2` AnLang build and register spilling in the
+large inlined parser.
+
+34KB isolated free (`taskset -c 0`, 5,000 cycles): minimum `49/47/51 ns` across
+three runs (target <=45.9 ns **not met**; tiny empty-object floor ~38.8 ns);
+pool free is an O(1) reset. 5MB peak RSS (KB): anjson baseline 12192 / native
+12188 / insitu 12144 / pool 12124 / direct 7336 vs yyjson default 11860 /
+insitu 11996 / pool 12080. Default is still +328 KB above yyjson-default and
+insitu/pool were slightly above their yyjson counterparts in this run
+(baseline round had them below); recorded as an unmet RSS target.
+
+Read flags bits 9..14 (`ALLOW_EXT_NUMBER`, `ALLOW_EXT_ESCAPE`,
+`ALLOW_EXT_WHITESPACE`, `ALLOW_SINGLE_QUOTED_STR`, `ALLOW_UNQUOTED_KEY`,
+`ALLOW_UNESCAPED_CTRL`) and composite `ANJSON_READ_JSON5` are implemented and
+documented in [`C_API.md`](C_API.md); bits 15+ are rejected; no callback
+allocator was added. Validation: `make check build lib builder-test capi-test
+read-modes-test yyjson-compat-test` passed (json_read_modes_smoke 1008 checks,
+read_modes_c_smoke 3379 checks, yyjson_compat 487 checks/33 symbols); 3,240-pair
+yyjson flag differential has 0 acceptance/value differences (321 offset
+differences); 89 JSON5-suite files have 0 diffs; parity 113/deep/reuse ASan
+passed under relaxed `ulimit -v`; fuzz 2000 normal + 200 ASan passed; pool
+1000-cycle VmRSS delta 0 KB (1792 -> 1792 KB).
+
+
+
+## Second INSITU / pool follow-up round (3 passes x 15 rounds)
+
+This round keeps the same manifest, corpora, iteration counts and harness
+settings as §14 but records 3 alternating passes x 15 rounds (45 raw samples
+per configuration/corpus) with `--no-write`; raw JSON/CSV are
+`results/evidence_insitu_pool_opt2.json/.csv` and EVIDENCE §15 has full
+absolute medians, host load, hashes and root-cause notes. Code change
+`7a3fdf8` replaces the strict default/INSITU/pool parser with a cached-window
+strict parser (`parse_doc_strict_v2`): 64-byte quote/backslash/control/high
+mask cache reused across adjacent strings, UTF-8 validation for high-byte
+strings without escape-decoder fallback, 32-byte number digit masks with
+small-integer path, small whitespace fast path and header scratch state.
+
+Median ratios (anjson / yyjson; <=0.769 target):
+
+| corpus | class | ins parse | ins free | ins p+f | ins query | ins p+q+f | pool parse | pool free | pool p+f | pool query | pool p+q+f | default parse | default p+f | ins | pool |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `twitter` | standard | 1.79 | 1.19 | 1.73 | 0.80 | 1.73 | 1.81 | 0.62 | 1.81 | 0.80 | 1.78 | 0.88 | 0.83 | 0/5 | 1/5 |
+| `citm` | standard | 1.29 | 0.73 | 1.26 | 1.02 | 1.60 | 1.26 | 0.31 | 1.26 | 1.00 | 1.46 | 0.84 | 0.78 | 1/5 | 1/5 |
+| `canada` | standard | 0.87 | 0.88 | 0.88 | 0.30 | 0.88 | 0.80 | 0.31 | 0.80 | 0.35 | 0.88 | 0.86 | 0.86 | 1/5 | 2/5 |
+| `github_openapi` | representative | 1.10 | 0.85 | 1.09 | 0.99 | 1.08 | 1.10 | 0.25 | 1.10 | 0.98 | 1.10 | 0.55 | 0.51 | 0/5 | 1/5 |
+| `npm_react` | representative | 0.67 | 0.91 | 0.71 | 1.47 | 0.84 | 0.76 | 0.26 | 0.76 | 1.54 | 1.00 | 0.86 | 0.86 | 2/5 | 3/5 |
+| `npm_typescript` | representative | 0.55 | 0.00 | 0.55 | 1.12 | 0.51 | 0.46 | 0.29 | 0.46 | 1.17 | 0.91 | 0.58 | 0.55 | 4/5 | 3/5 |
+| `npm_webpack` | representative | 0.80 | 0.60 | 0.83 | 0.88 | 0.57 | 0.82 | 0.31 | 0.82 | 0.89 | 0.60 | 0.85 | 0.85 | 2/5 | 2/5 |
+| `npm_cli_package_lock` | representative | 1.38 | 0.86 | 1.36 | 0.71 | 1.36 | 1.44 | 0.69 | 1.44 | 0.68 | 1.41 | 0.78 | 0.74 | 1/5 | 2/5 |
+| `geojson_geo_countries` | representative | 0.83 | 0.00 | 0.79 | 0.20 | 0.72 | 1.18 | 0.26 | 1.18 | 0.20 | 1.16 | 0.80 | 0.75 | 3/5 | 2/5 |
+| `natural_earth_places` | representative | 1.29 | 0.84 | 1.26 | 0.04 | 1.22 | 1.13 | 0.34 | 1.13 | 0.13 | 1.15 | 1.28 | 1.28 | 1/5 | 2/5 |
+| `vega_flights` | representative | 1.39 | 1.17 | 1.36 | 0.37 | 1.35 | 1.37 | 0.39 | 1.37 | 0.52 | 1.49 | 1.33 | 1.33 | 1/5 | 2/5 |
+| `gemoji_emoji` | representative | 0.74 | 1.04 | 0.73 | 0.03 | 1.19 | 0.81 | 0.52 | 0.81 | 0.41 | 0.88 | 0.72 | 0.69 | 3/5 | 2/5 |
+| `34k` | stress | 1.42 | 1.41 | 1.39 | 0.50 | 1.33 | 1.37 | 0.75 | 1.37 | 0.69 | 1.70 | 1.33 | 1.33 | 1/5 | 2/5 |
+| `5m` | stress | 0.32 | 0.64 | 0.41 | 0.35 | 0.43 | 0.42 | 0.28 | 0.42 | 0.32 | 0.43 | 0.44 | 0.44 | 5/5 | 5/5 |
+
+**Status: not met in full (0/12 representative corpora pass all five INSITU
+and 0/12 pass all five pool; partial passes 19/60 INSITU and 23/60
+pool).** Free/query pass on most cells; parse/parse+free/parse+query+free
+still miss on string/whitespace-heavy corpora and pool parse includes the
+input copy. Stress `5m` passes 5/5 both modes; `34k` is 1/5 and 2/5. 34KB
+isolated free minimum is 48.9 ns (CPU2; 56.6 ns loaded CPU0; tiny floor
+32.3-37.4 ns) vs 45.9 ns target, still unmet; 5MB default peak RSS is
+12068 KB vs yyjson-default 11700 KB (+368 KB),
+insitu 12140 vs 11860 KB, pool 12164 vs 12080 KB
+(recorded as unmet). Validation: all smoke/capi/builder/read-modes/compat/
+testsuite/parity/fuzz gates passed (counts in EVIDENCE §15.3).
+
+## Third INSITU / pool follow-up round (3 passes x 15 rounds)
+
+Same manifest, 12 representative corpora, per-corpus iteration counts,
+alternating 3 passes x 15 rounds, CPU 0 pin and `ulimit -v 2000000` protocol;
+raw JSON/CSV are `results/evidence_insitu_pool_opt3.json/.csv` (SHA-256 in
+EVIDENCE §16). Host load was `[10.47, 10.69, 10.27]` -> `[13.72, 11.94,
+10.85]` with concurrent benchmark sessions; root/query checksums matched
+(anomalies 0). Code `bf1d36a`/`44137b6` streamlines the strict parser:
+32-byte per-string SIMD quote/backslash/control/high scanning with NUL
+termination, inline SIMD whitespace, fast key-colon bounds, unchecked-load
+SIMD UTF-8 validation, 32-byte-segment strict in-place string decode with
+4/8-byte copies, branched negative integer stores, and direct
+`vec.free_u32` raw-document release.
+
+Median ratios (anjson / yyjson; <=0.769 target):
+
+| corpus | class | ins parse | ins free | ins p+f | ins query | ins p+q+f | pool parse | pool free | pool p+f | pool query | pool p+q+f | default parse | default p+f | ins | pool |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `twitter` | standard | 1.80 | 1.72 | 1.75 | 1.04 | 1.81 | 1.76 | 0.94 | 1.76 | 1.18 | 1.90 | 0.79 | 0.74 | 0/5 | 0/5 |
+| `citm` | standard | 1.39 | 1.17 | 1.34 | 1.65 | 1.59 | 1.04 | 0.53 | 1.04 | 1.81 | 1.58 | 0.62 | 0.58 | 0/5 | 1/5 |
+| `canada` | standard | 0.81 | 0.95 | 0.82 | 0.33 | 0.86 | 0.86 | 0.47 | 0.86 | 0.30 | 0.82 | 0.89 | 0.89 | 1/5 | 2/5 |
+| `github_openapi` | representative | 1.04 | 1.04 | 1.03 | 1.09 | 1.12 | 1.01 | 0.27 | 1.01 | 1.10 | 1.23 | 0.53 | 0.49 | 0/5 | 1/5 |
+| `npm_react` | representative | 0.93 | 0.85 | 0.94 | 1.46 | 0.99 | 0.94 | 0.25 | 0.94 | 1.54 | 1.01 | 0.93 | 0.93 | 0/5 | 1/5 |
+| `npm_typescript` | representative | 0.69 | 0.00 | 0.66 | 1.23 | 0.60 | 1.10 | 0.29 | 1.10 | 1.20 | 1.02 | 0.62 | 0.58 | 4/5 | 1/5 |
+| `npm_webpack` | representative | 0.87 | 0.62 | 0.88 | 0.95 | 0.92 | 0.84 | 0.27 | 0.84 | 0.94 | 0.91 | 0.92 | 0.92 | 1/5 | 1/5 |
+| `npm_cli_package_lock` | representative | 1.47 | 1.67 | 1.46 | 0.64 | 1.33 | 1.43 | 0.64 | 1.43 | 0.74 | 1.34 | 0.81 | 0.77 | 1/5 | 2/5 |
+| `geojson_geo_countries` | representative | 0.71 | 0.00 | 0.68 | 0.22 | 0.84 | 1.13 | 0.28 | 1.13 | 0.20 | 1.10 | 0.71 | 0.67 | 4/5 | 2/5 |
+| `natural_earth_places` | representative | 1.08 | 1.22 | 1.02 | 0.03 | 1.16 | 1.05 | 0.30 | 1.05 | 0.16 | 1.06 | 1.11 | 1.11 | 1/5 | 2/5 |
+| `vega_flights` | representative | 1.68 | 1.91 | 1.67 | 0.28 | 1.59 | 1.64 | 0.69 | 1.64 | 0.44 | 1.59 | 1.74 | 1.74 | 1/5 | 2/5 |
+| `gemoji_emoji` | representative | 1.14 | 2.09 | 1.14 | 0.04 | 1.30 | 1.18 | 0.91 | 1.18 | 0.37 | 1.35 | 0.74 | 0.72 | 1/5 | 1/5 |
+
+**Status: still not met (0/12 full-pass INSITU and 0/12 full-pass pool;
+partial passes 14/60 INSITU and 16/60 pool).** Parse, parse+free and
+parse+query+free remain above target on most corpora; query also misses on
+several object-heavy corpora in this noisy run. 34KB isolated free saved rerun
+minimum is 44 ns native (CPU2, load ~11; earlier CPU2 probe 37 ns; range
+37-61 ns under host load) vs 45.9 ns, and O(1) pool free ~30 ns. 5MB peak RSS
+saved rerun (`results/evidence_mem_opt3.txt`): native 12184 <= yyjson-default
+12188 KB, insitu 11888 <= yyjson-insitu 12168 KB, but pool 12140 vs
+yyjson-pool 11848 KB (miss in that rerun; earlier probe 11836 vs 12004 KB).
+Validation counts are in EVIDENCE §16.3: check/parity/smoke (parity ASan and
+smoke required removing the `-v` cap; full `make test` under the cap failed
+only at ASan shadow allocation) and C/compat/testsuite/fuzz gates pass.
+
 ## Standard corpora and fairness
 
 The 34KB/5MB tables in this file measure generated fixtures with the original
@@ -837,7 +1045,7 @@ after-value comma lookahead, reaching +32.45% on the 34KB native dimension.
 ## Real third-party corpora read/query round
 
 The real-corpora optimization round on branch `perf/real-corpora-30c` is
-recorded in [`docs/EVIDENCE.md`](EVIDENCE.md) section 10, with raw artifacts
+recorded in [`docs/EVIDENCE.md`](EVIDENCE.md) section 12, with raw artifacts
 `results/evidence_real_opt.json` and `results/evidence_real_opt.csv` (3 passes
 x 15 rounds, `--no-memory --no-write`, 12 representative real corpora, 45 raw
 samples per configuration).  Headline C API native medians vs yyjson native

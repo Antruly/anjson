@@ -10,7 +10,7 @@ suite defines them:
   * JSONTestSuite / yyjson test_parsing: y_ accept, n_ reject, i_ report only
   * JSONChecker: passNN accept, failNN reject, *_EXCLUDE recorded separately
   * JSON5 suite: .json expected strict accept, .js/.txt expected strict reject,
-    .json5 recorded as extension cases (anjson has no JSON5 flags)
+    .json5 recorded as extension cases (JSON5 flags exist on the C ABI and are audited by json_read_modes_smoke.py; strict parsing is audited here)
   * nlohmann selected files: compared against the strict oracle
   * yyjson extension suites: oracle comparison + `(fail)` tag violations
 Durations and library SHA-256 are recorded; this is a correctness/flags audit,

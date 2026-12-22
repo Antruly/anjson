@@ -407,16 +407,22 @@ def feature_probe(lib_path, symbols, source_text):
         "anjson_parse + AnLang direct parse_result; measured baseline/native/direct",
         matches(r"^anjson_parse$"))
     m_ins = matches(r"^anjson_.*insitu", r"^anjson_read_.*insitu")
-    an["read_insitu"] = entry("available" if m_ins else "pending", False,
-        "no INSITU/mutable-input read entry point is exported by the current C ABI",
+    an["read_insitu"] = entry("available" if m_ins else "pending", bool(m_ins),
+        "anjson_parse_insitu / ANJSON_READ_INSITU measured in anjson-capi-insitu "
+        "(mutable input copy timed separately and included in totals)",
         m_ins)
     m_pool = matches(r"^anjson_.*pool", r"^anjson_.*allocator", r"^anjson_.*acl")
-    an["read_pool"] = entry("available" if m_pool else "pending", False,
-        "no caller-provided pool allocator entry point is exported by the current C ABI",
+    an["read_pool"] = entry("available" if m_pool else "pending", bool(m_pool),
+        "anjson_pool_init/anjson_pool_parse caller-provided arena measured in "
+        "anjson-capi-pool (measured minimum + 4096 bytes); no allocator callback "
+        "API is provided",
         m_pool)
     m_flags = matches(r"^anjson_(parse|read)_(opts|flags|ex|with)", r"^anjson_parse_flags")
     an["read_flags"] = entry("available" if m_flags else "pending", False,
-        "strict parser only; no comment/trailing-comma/JSON5 flag entry point in the C ABI",
+        "anjson_parse_ex supports INSITU/STOP_WHEN_DONE/ALLOW_TRAILING_COMMAS/"
+        "ALLOW_COMMENTS/ALLOW_INF_AND_NAN/NUMBER_AS_RAW/ALLOW_INVALID_UNICODE/"
+        "BIGNUM_AS_RAW/ALLOW_BOM plus extended JSON5 bits 9..14; flags are tested "
+        "for correctness, not separately benchmarked per corpus",
         m_flags)
     an["read_lto"] = entry("not_applicable", False,
         "anjson is an AnLang module compiled by anlangc; there is no C translation unit for -flto (yyjson LTO is measured as the C reference)")
@@ -435,22 +441,24 @@ def feature_probe(lib_path, symbols, source_text):
         "available" if m_pretty else "pending", False,
         "no pretty/format C ABI symbol; AnLang pretty_or(indent=2) is measured via the AnLang direct writer row",
         m_pretty)
-    m_domwrite = matches(r"^anjson_write$", r"^anjson_write_.*")
+    m_domwrite = matches(r"^anjson_doc_write$")
     an["writer_dom_cabi"] = entry(
-        "available" if m_domwrite else "pending", False,
-        "no DOM-to-JSON fresh-write C ABI symbol (only anjson_minify and builder)",
+        "available" if m_domwrite else "pending", bool(m_domwrite),
+        "anjson_doc_write serializes the parsed DOM with yyjson-compatible write flags; measured by --writer-mutable doc_write_compact/doc_write_pretty",
         m_domwrite)
-    m_mut = matches(r"^anjson_.*(mut|mutable)")
-    an["mutable"] = entry("available" if m_mut else "pending", False,
-        "no mutable DOM API in the current library", m_mut)
-    m_ptr = matches(r"^anjson_.*(pointer|ptr)")
+    m_mut = matches(r"^anjson_mut_new$", r"^anjson_mut_parse$", r"^anjson_mut_write$")
+    an["mutable"] = entry("available" if m_mut else "pending", bool(m_mut),
+        "mutable DOM API (anjson_mut_*) exists; measured by --writer-mutable mut_parse_modify/mut_build",
+        m_mut)
+    m_ptr = matches(r"^anjson_ptr_get$", r"^anjson_(doc_root|obj_getn?|arr_get|val_type)$")
     an["pointer_cabi"] = entry(
-        "available" if m_ptr else "pending", False,
-        "no pointer C ABI symbol; AnLang module pointer_escape/unescape_or/join_or exist but are not timed per corpus",
+        "available" if m_ptr else "pending", bool(m_ptr),
+        "DOM access and RFC 6901 pointer APIs (anjson_doc_root/obj_get/arr_get/ptr_get) exist; measured by tests/bench/bench_dom_access.py, not per corpus here",
         m_ptr)
-    m_iter = matches(r"^anjson_.*iter")
-    an["iter_cabi"] = entry("available" if m_iter else "pending", False,
-        "no DOM iterator C ABI symbol", m_iter)
+    m_iter = matches(r"^anjson_(obj|arr)_iter_")
+    an["iter_cabi"] = entry("available" if m_iter else "pending", bool(m_iter),
+        "DOM object/array iterator C ABI symbols exist; unit-tested by tests/capi_smoke.py",
+        m_iter)
     m_query = matches(r"^anjson_path_(type|len|u64|i64|f64|bool|string)$")
     an["query_path"] = entry(
         "available" if len(m_query) >= 7 else "pending", bool(m_query),
@@ -1075,6 +1083,25 @@ def main():
             "allocator": "AnLang runtime allocator; anjson_parse copies input",
         },
         {
+            "id": "anjson-capi-insitu",
+            "label": "C -> anjson C API INSITU (copy per iteration)",
+            "kind": "anjson", "driver": anjson_driver, "env": env_native,
+            "variant": "insitu",
+            "compile": "same binary as anjson-capi-native; runtime anjson_parse_insitu",
+            "allocator": "AnLang runtime allocator; mutable input copy timed "
+                         "separately and included in totals",
+        },
+        {
+            "id": "anjson-capi-pool",
+            "label": "C -> anjson C API pool arena",
+            "kind": "anjson", "driver": anjson_driver, "env": env_native,
+            "variant": "pool",
+            "compile": "same binary as anjson-capi-native; runtime "
+                       "anjson_pool_init / anjson_pool_parse",
+            "allocator": "caller-provided pool arena "
+                         "(measured minimum + 4096 bytes)",
+        },
+        {
             "id": "anlang-direct", "label": "AnLang -> anjson direct (--cpu native)",
             "kind": "anlang", "driver": anl_direct, "env": None,
             "variant": "default",
@@ -1146,6 +1173,8 @@ def main():
             out = []
             for c in read_configs:
                 if c["kind"] == "anjson":
+                    if c.get("variant", "default") != "default":
+                        continue
                     d = dict(c)
                     d["id"] = c["id"] + "-minify"
                     d["label"] = c["label"] + " minify"
@@ -1184,22 +1213,41 @@ def main():
             return cfg["op"]
         raise ValueError(workload)
 
-    # ---- Pool minimum sizes ----
+    # ---- Pool minimum sizes (yyjson and anjson use the same headroom) ----
     pool_info = {}
-    if yy_src:
-        for spec, p in selected:
-            cid = spec["id"]
+    for spec, p in selected:
+        cid = spec["id"]
+        info = {"headroom_bytes": POOL_HEADROOM}
+        if yy_src:
             r = run_capture([str(yy_bin), "poolmin", str(p)], timeout=300)
             toks = r.stdout.decode().split()
             if len(toks) != 2 or toks[0] != "min_pool_bytes":
-                raise SystemExit(f"unexpected poolmin output for {cid}: {r.stdout!r}")
+                raise SystemExit(f"unexpected yyjson poolmin output for {cid}: {r.stdout!r}")
             min_pool = int(toks[1])
-            pool_info[cid] = {
+            info["min_pool_bytes"] = min_pool
+            info["allocated_pool_bytes"] = min_pool + POOL_HEADROOM
+            info["yyjson"] = {
                 "min_pool_bytes": min_pool,
                 "allocated_pool_bytes": min_pool + POOL_HEADROOM,
                 "headroom_bytes": POOL_HEADROOM,
             }
-            print(f"pool {cid}: min={min_pool} allocated={min_pool + POOL_HEADROOM}")
+        r = run_capture([str(anjson_driver), "poolmin", str(p)],
+                        env=env_base, timeout=300)
+        toks = r.stdout.decode().split()
+        if len(toks) != 2 or toks[0] != "min_pool_bytes":
+            raise SystemExit(f"unexpected anjson poolmin output for {cid}: {r.stdout!r}")
+        an_min = int(toks[1])
+        info["anjson"] = {
+            "min_pool_bytes": an_min,
+            "allocated_pool_bytes": an_min + POOL_HEADROOM,
+            "headroom_bytes": POOL_HEADROOM,
+        }
+        pool_info[cid] = info
+        print(f"pool {cid}: anjson_min={an_min} "
+              f"anjson_allocated={an_min + POOL_HEADROOM}"
+              + (f" yyjson_min={info['min_pool_bytes']} "
+                 f"yyjson_allocated={info['allocated_pool_bytes']}"
+                 if yy_src else ""))
 
     def run_timed(cid, spec, cfg, workload, pass_idx):
         iters = spec["bench"]["iters"]
@@ -1207,10 +1255,14 @@ def main():
         file_path = dict((s["id"], p) for s, p in selected)[cid]
         qf = qfiles[cid]
         pool_bytes = pool_info.get(cid, {}).get("allocated_pool_bytes", 0)
+        an_pool_bytes = pool_info.get(cid, {}).get("anjson", {}).get(
+            "allocated_pool_bytes", 0)
         mode = mode_for(workload, cfg)
         if cfg["kind"] == "anjson":
+            cfg_pb = an_pool_bytes if cfg.get("variant") == "pool" else 0
             cmd = [str(cfg["driver"]), mode, str(file_path), str(qf),
-                   str(iters), str(warm), str(args.rounds)]
+                   str(iters), str(warm), str(args.rounds),
+                   cfg.get("variant", "default"), str(cfg_pb)]
         elif cfg["kind"] == "yyjson":
             cmd = [str(cfg["driver"]), mode, str(file_path), str(qf),
                    str(iters), str(warm), str(args.rounds), cfg["variant"],
@@ -1531,6 +1583,8 @@ def main():
             mem_cfgs = [
                 ("anjson-capi-baseline", "anjson", "baseline"),
                 ("anjson-capi-native", "anjson", "native"),
+                ("anjson-capi-insitu", "anjson", "insitu"),
+                ("anjson-capi-pool", "anjson", "pool"),
                 ("anlang-direct", "anlang", "default"),
             ]
             if yy_src:
@@ -1542,9 +1596,12 @@ def main():
             mem_out = {}
             for label, kind, variant in mem_cfgs:
                 pb = pool_info.get(cid, {}).get("allocated_pool_bytes", 0)
+                an_pb = pool_info.get(cid, {}).get("anjson", {}).get(
+                    "allocated_pool_bytes", 0)
                 if kind == "anjson":
                     env = env_base if variant == "baseline" else env_native
-                    cmd = [str(anjson_driver), "mem", str(p)]
+                    cmd = [str(anjson_driver), "mem", str(p), variant,
+                           str(an_pb if variant == "pool" else 0)]
                 elif kind == "anlang":
                     env = None
                     cmd = [str(anl_mem), str(p)]
@@ -1630,6 +1687,8 @@ def main():
             "build_commands": {
                 "anjson_capi_baseline": "anlangc build --shared src/capi.anl -o build/libanjson.so",
                 "anjson_capi_native": "anlangc build --shared --cpu native src/capi.anl -o build/libanjson_native.so",
+                "anjson_capi_insitu": "same binary as anjson_capi_native; runtime anjson_parse_insitu",
+                "anjson_capi_pool": "same binary as anjson_capi_native; runtime anjson_pool_init/anjson_pool_parse over caller arena (measured minimum + 4096 bytes)",
                 "anjson_driver": "clang -std=c11 -O3 -march=native -Iinclude -Itests/bench/evidence "
                                  "tests/bench/evidence/bench_evidence_anjson.c -Lbuild -lanjson -lm",
                 "anlang_direct": "anlangc build tests/bench/corpora/bench_anl_direct.anl --cpu native",
@@ -1646,6 +1705,8 @@ def main():
             "pool_headroom_bytes": POOL_HEADROOM,
             "copy_semantics": {
                 "anjson_capi": "anjson_parse copies input bytes; anjson_minify copies input internally",
+                "anjson_insitu": "benchmark copies input into mutable padded buffer per iteration; copy timed separately and included in totals; strings borrow that buffer",
+                "anjson_pool": "non-insitu anjson_pool_parse copies input into the caller-provided arena; pool handle initialized per parse (like yyjson_alc_pool_init)",
                 "anlang_direct": "parse_result pins caller input zero-copy; minify_or/pretty_or allocate output strings",
                 "yyjson_native": "yyjson_read copies input internally; default allocator",
                 "yyjson_insitu": "benchmark copies input into mutable padded buffer per iteration; copy timed separately and included in totals",
@@ -1654,7 +1715,7 @@ def main():
             "feature_probe": probe,
             "pending_features": pending,
             "writer_semantics": {
-                "anjson_capi_compact": "anjson_minify validates and strips whitespace from input bytes; no DOM-to-JSON fresh writer",
+                "anjson_capi_compact": "anjson_minify validates and strips whitespace from input bytes; parsed-DOM compact/pretty writer measured separately by --writer-mutable via anjson_doc_write",
                 "anlang_minify_or": "validates and strips whitespace from input bytes; output verified via emit stdout hash",
                 "anlang_pretty_or": "reformats validated JSON with indent=2, preserving tokens; output verified via emit stdout hash",
                 "yyjson_compact": "yyjson_write(doc, 0) serializes parsed DOM compactly",
@@ -1670,7 +1731,7 @@ def main():
         "anomalies": anomalies,
         "limitations": [
             "Representative performance conclusions must use only category=standard/representative corpora; the 34k/5m entries are generated stress/reference fixtures and are excluded from representative claims.",
-            "anjson has no C ABI INSITU, pool allocator, parse flags, mutable DOM, pretty/format writer, DOM writer, pointer or iterator symbols on this branch; these are reported as pending rather than silently dropped. yyjson reference rows for INSITU/pool/LTO are still measured.",
+            "anjson now has C ABI INSITU (anjson-capi-insitu), fixed-buffer pool arena (anjson-capi-pool), parse flags, mutable DOM, parsed-DOM writer, DOM access/iterator and RFC 6901 pointer APIs; writer/mutable workloads are measured by --writer-mutable and DOM access by tests/bench/bench_dom_access.py. yyjson reference rows for INSITU/pool/LTO are measured in the same run.",
             "anjson writer compact rows use anjson_minify or AnLang minify_or on input bytes; yyjson writer rows serialize the parsed DOM; output bytes/hashes are reported and compared, not forced equal.",
             "AnLang direct writer rows allocate output strings with no explicit free API; write_free equals write for those rows (free_ns=0).",
             "Host has background load; absolute times drift between passes; raw rounds and load averages are recorded and no favourable round is selected.",

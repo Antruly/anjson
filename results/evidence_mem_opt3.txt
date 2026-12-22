@@ -1,0 +1,41 @@
+protocol: bench_evidence_anjson/yyjson mem mode, /usr/bin/time -v, build/5m.json (5000000 bytes), pool=min+4096
+loadavg: 10.78 11.17 11.03 9/3658 198356
+anjson_pool_min=5420560 allocated=5424656 yyjson_pool_min=18333520 allocated=18337616
+--- anjson-capi-native (default 0)
+backend=anjson variant=baseline corpus=build/5m.json bytes=5000000 rss_start_kb=1876 rss_input_kb=6892 rss_hold_kb=12272 rss_after_kb=6976 rss_after_buf_free_kb=2092 root_type=7 root_len=7 parse_ok=1 error_offset=0
+	Maximum resident set size (kbytes): 12184
+--- anjson-capi-insitu (insitu 0)
+backend=anjson variant=insitu corpus=build/5m.json bytes=5000000 rss_start_kb=1872 rss_input_kb=6888 rss_copy_kb=11772 rss_hold_kb=12268 rss_after_kb=11856 rss_after_buf_free_kb=2088 root_type=7 root_len=7 parse_ok=1 error_offset=0
+	Maximum resident set size (kbytes): 11888
+--- anjson-capi-pool (pool 5424656)
+backend=anjson variant=pool corpus=build/5m.json bytes=5000000 rss_start_kb=1884 rss_input_kb=6900 rss_pool_alloc_kb=6904 pool_bytes=5424656 rss_hold_kb=12284 rss_after_kb=12284 rss_after_buf_free_kb=2100 root_type=7 root_len=7 parse_ok=1 error_offset=0
+	Maximum resident set size (kbytes): 12140
+--- yyjson-default (default 0)
+backend=yyjson variant=default corpus=build/5m.json bytes=5000000 rss_start_kb=1888 rss_input_kb=6904 rss_hold_kb=12296 rss_after_kb=6964 rss_after_buf_free_kb=2080 root_type=7 root_len=7 parse_ok=1 error_offset=0
+	Maximum resident set size (kbytes): 12188
+--- yyjson-insitu (insitu 0)
+backend=yyjson variant=insitu corpus=build/5m.json bytes=5000000 rss_start_kb=1884 rss_input_kb=6900 rss_copy_kb=11784 rss_hold_kb=12272 rss_after_kb=11824 rss_after_buf_free_kb=2056 root_type=7 root_len=7 parse_ok=1 error_offset=0
+	Maximum resident set size (kbytes): 12168
+--- yyjson-pool (pool 18337616)
+backend=yyjson variant=pool corpus=build/5m.json bytes=5000000 rss_start_kb=1876 rss_input_kb=6892 rss_pool_alloc_kb=6896 pool_bytes=18337616 rss_hold_kb=12324 rss_after_kb=12324 rss_after_buf_free_kb=2104 root_type=7 root_len=7 parse_ok=1 error_offset=0
+	Maximum resident set size (kbytes): 11848
+--- isolated 34KB free (freebench.c, 50 warmup + 5000 cycles, taskset -c 2)
+mode=native min_ns=59 avg_ns=95.71
+mode=native min_ns=60 avg_ns=98.24
+mode=native min_ns=61 avg_ns=97.56
+mode=insitu min_ns=60 avg_ns=87.90
+mode=insitu min_ns=60 avg_ns=99.48
+mode=insitu min_ns=61 avg_ns=104.45
+mode=pool min_ns=34 avg_ns=48.49
+mode=pool min_ns=34 avg_ns=50.93
+mode=pool min_ns=34 avg_ns=48.32
+--- isolated 34KB free rerun (taskset -c 2, loadavg 11.08 11.21 11.04 16/3649 198838)
+mode=native min_ns=44 avg_ns=64.83
+mode=native min_ns=47 avg_ns=70.16
+mode=native min_ns=47 avg_ns=73.63
+mode=insitu min_ns=52 avg_ns=76.82
+mode=insitu min_ns=48 avg_ns=70.48
+mode=insitu min_ns=49 avg_ns=66.71
+mode=pool min_ns=30 avg_ns=37.49
+mode=pool min_ns=31 avg_ns=39.22
+mode=pool min_ns=31 avg_ns=44.08

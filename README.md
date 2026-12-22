@@ -47,6 +47,16 @@ AnLang module (`src/anjson.anl`):
 - **Writer and formatter.** `escape`, `quote`, `unescape_or`, `minify_or` and
   `pretty_or` use compact `bytes.*` buffers and SIMD chunk scans; `minify_or`
   returns whitespace-free input unchanged.
+- **Read modes (C ABI).** `anjson_parse_ex` supports yyjson-compatible read
+  flags bits 0..14 (INSITU, STOP_WHEN_DONE, trailing commas, comments,
+  inf/nan, NUMBER_AS_RAW, invalid unicode, BIGNUM_AS_RAW, BOM, extended
+  numbers/escapes/whitespace, single-quoted strings, unquoted keys,
+  unescaped control and composite JSON5 flags);
+  `anjson_parse_insitu` parses mutable input in place with NUL-terminated
+  strings/unescaping matching yyjson INSITU; `anjson_pool_init/parse/reset/
+  free/used` use a caller-provided fixed arena with O(1) free; `anjson_path_raw`
+  reads raw number tokens. See [`docs/C_API.md`](docs/C_API.md). Mutable DOM,
+  DOM writers and allocator callbacks are not implemented.
 - **Native C JSON builder/writer.** `src/builder.anl` adds a streaming compact
   JSON builder (`anjson_builder_*` in the C ABI): objects/arrays, escaped
   keys/strings (embedded NUL, `\u00XX`/short escapes), full 64-bit integers,
@@ -90,9 +100,10 @@ make builder-test          # run the JSON builder ctypes and C11 smoke tests
 make doc-writer-test       # run parsed-DOM writer ctypes/C11 smoke + corpus parity
 make mutable-test          # run mutable DOM ctypes/C11 smoke tests
 make mutable-diff-test     # run mutable DOM differential output test vs yyjson
+make read-modes-test       # run INSITU/pool/flags ctypes and C11 smoke tests
 make yyjson-compat         # build the yyjson-compatible subset (build/libanjson_yyjson.so)
 make yyjson-compat-test    # run the yyjson-compat C11 smoke test and symbol check
-make test                  # check/build + parity (113 cases) + smoke + C API/builder/writer/mutable tests
+make test                  # check/build + parity (113 cases) + smoke + C API/builder/writer/mutable/read-modes/JSONTestSuite/fuzz tests
 make bench                 # DOM/validation/query/writer benchmarks (yyjson optional)
 make bench-cabi            # C ABI / FFI overhead benchmark (rebuilds lib; not in CI)
 make bench-json-builder    # HttpArena /json builder benchmark vs yyjson (docs/JSON_BUILDER.md)
@@ -152,10 +163,10 @@ full export list and semantics, and `tests/` for executable examples.
 ## C ABI / calling from other languages
 
 `make lib` builds `build/libanjson.so` with `anlangc build --shared`. The
-wrapper in `src/capi.anl` (`(module anjson.capi)`) exports 72 public C symbols
-(12 parse/query/validate/minify + 28 builder/writer + 32 DOM access/iterator/
-pointer; three internal `anjson__*` helpers are also exported for the inline
-fast paths) declared in
+wrapper in `src/capi.anl` (`(module anjson.capi)`) exports 139 public C symbols
+(parse/query/read-mode/validate/minify, builder, writer, mutable DOM, DOM
+access/iterator and pointer; three internal `anjson__*` helpers are also
+exported for the inline fast paths) declared in
 [`include/anjson.h`](include/anjson.h); the full reference is in
 [`docs/C_API.md`](docs/C_API.md) and the builder/HttpArena benchmark is in
 [`docs/JSON_BUILDER.md`](docs/JSON_BUILDER.md). The toolchain must include `build --shared`
@@ -361,18 +372,31 @@ Pre-1.0 and under active development. All suites pass on Linux x86_64 with the
 pinned AnLang toolchain snapshot: 113-case native/interpreter parity
 (`deep=2000/10000`, `reuse=1000`, ASan leak checks), smoke suites for escaping,
 query paths, writers, unescaping and JSON Pointer, the C ABI ctypes/C11 smoke
-tests (`make capi-test`, inline and `ANJSON_NO_FAST_INLINE` ABI-only C11 builds), the JSON builder ctypes/C11 smoke tests (`make builder-test`), parsed-DOM writer ctypes/C11 smoke and 42 corpus parity comparisons (`make doc-writer-test`), mutable DOM ctypes/C11 smoke and C11 yyjson_mut differential checks (`make mutable-test`, `make mutable-diff-test`), DOM-access/JSON-Pointer yyjson parity (`make dom-access-parity`, 234 paths: 195 corpus + 39 edge), the yyjson-compat C11 smoke test
+tests (`make capi-test`, inline and `ANJSON_NO_FAST_INLINE` ABI-only C11 builds), the JSON builder ctypes/C11 smoke tests (`make builder-test`), parsed-DOM writer ctypes/C11 smoke and 42 corpus parity comparisons (`make doc-writer-test`), mutable DOM ctypes/C11 smoke and C11 yyjson_mut differential checks (`make mutable-test`, `make mutable-diff-test`), INSITU/pool/flags ctypes+C11 tests (`make read-modes-test`), DOM-access/JSON-Pointer yyjson parity (`make dom-access-parity`, 234 paths: 195 corpus + 39 edge), the yyjson-compat C11 smoke test
 (`make yyjson-compat-test`), JSONTestSuite conformance (318 files: 95 `y_`, 188
 `n_`, 35 `i_`; all `y_`/`n_` pass, 318/318 native AnLang consistency, 0 `i_`
 differences vs yyjson default in the recorded run), deep nesting 10k/100k
 arrays and objects, differential fuzz (2000 cases, seed 20261221, plus a
-200-case ASan batch; 0 crashes/consistency/free failures), and the benchmark
-harnesses including `make bench-corpora`.  The latest 12-corpus real read/query
-evidence round (3 passes x 15 rounds, host load ~10.3-11.3) is recorded in
-[`docs/EVIDENCE.md`](docs/EVIDENCE.md) section 10: 8/12 corpora meet all four
-C API native read/query metrics at <=0.769x of yyjson native; the remaining
-rows (citm/github_openapi query, natural_earth_places and vega_flights parse)
-are reported as measured.
+200-case ASan batch; 0 crashes/consistency/free failures), a 3,240-pair
+yyjson flag differential (0 acceptance/value differences across bits 0..14),
+and the benchmark harnesses including `make bench-corpora`.  The latest
+12-corpus real read/query evidence round (3 passes x 15 rounds, host load
+~10.3-11.3) is recorded in [`docs/EVIDENCE.md`](docs/EVIDENCE.md) section 12:
+8/12 corpora meet all four C API native read/query metrics at <=0.769x of
+yyjson native; the remaining rows (citm/github_openapi query,
+natural_earth_places and vega_flights parse) are reported as measured.
+The latest INSITU/pool evidence round raw data is
+`results/evidence_insitu_pool_opt3.json/.csv` (EVIDENCE §16; 3 passes x 15
+rounds): on the 12 representative corpora 0/12 pass all five insitu and 0/12
+all five pool <=0.769x ratios (partial passes 14/60 and 16/60); parse and
+pipeline ratios remain unmet. In the saved same-session probes 5MB peak RSS is
+native 12184 KB <= yyjson-default 12188 KB and insitu 11888 <= yyjson-insitu
+12168 KB, while pool 12140 vs yyjson-pool 11848 KB misses in that rerun
+(earlier probe 11836 vs 12004 KB; variance noted). Isolated 34KB native free
+minimum was 44 ns in the saved CPU2 rerun (37 ns in an earlier probe; range
+37-61 ns under load) vs the 45.9 ns target; pool free is O(1) ~20-31 ns.
+EVIDENCE §15 keeps the cached-window round; §13/§14 hold the baseline and
+follow-up INSITU/pool rounds.
 Known limitations and missing compiler primitives are discussed in
 [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) and
 [`docs/VALIDATION.md`](docs/VALIDATION.md).

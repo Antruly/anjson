@@ -26,11 +26,42 @@ Entries are generated from conventional commit subjects.
   `tests/bench/bench_dom_access.py` over the 12 standard/representative
   evidence corpora, and extended C11/ctypes smoke tests.
 
+- Implement yyjson-compatible extended read flags bits 9..14:
+  `ALLOW_EXT_NUMBER` (hex, leading `+`, leading/trailing dot),
+  `ALLOW_EXT_ESCAPE`, `ALLOW_EXT_WHITESPACE`, `ALLOW_SINGLE_QUOTED_STR`,
+  `ALLOW_UNQUOTED_KEY` and `ALLOW_UNESCAPED_CTRL`, plus composite JSON5
+  combinations. Expand the yyjson flag differential to 3,240 pairs with zero
+  acceptance/value differences and 89 JSON5-suite files with zero diffs.
+- Add extended C ABI read modes: `anjson_parse_ex`, `anjson_parse_insitu`,
+  `anjson_pool_init`/`free`/`reset`/`used`/`parse`, `anjson_path_raw`, and
+  `ANJSON_TYPE_RAW`. Read flags bits 0..8 match yyjson 0.13.0
+  (`INSITU`, `STOP_WHEN_DONE`, trailing commas, comments, inf/nan,
+  `NUMBER_AS_RAW`, `ALLOW_INVALID_UNICODE`, `BIGNUM_AS_RAW`, `ALLOW_BOM`);
+  bits 9..14 extend this to JSON5-style numbers, escapes, whitespace,
+  single-quoted strings, unquoted keys and unescaped controls.
+- Add an external caller-arena pool with O(1) free/reset, single-slab small
+  default document allocation, immutable raw-DOM freeing, and a sparse array
+  child table built in document slack; path queries reuse the raw DOM resolver.
+- Add `tests/json_read_modes_smoke.py` (ctypes) and
+  `tests/read_modes_c_smoke.c` (C11, guard pages, pool 1000-cycle RSS), wired as
+  `make read-modes-test`, plus a 1,360-pair yyjson flags differential.
+- Add `anjson-capi-insitu` and `anjson-capi-pool` configurations to the
+  evidence harness (`tests/bench/bench_evidence.py` and
+  `tests/bench/evidence/bench_evidence_anjson.c`) and record the full
+  14-corpus evidence round in `results/evidence_insitu_pool.json/.csv`,
+  `docs/EVIDENCE.md` §13 and `docs/BENCHMARKS.md`.
+
 ### Fixed
 
 - C ABI lookup caches and document carrier records are zero-initialized, and
   handles produced by header inline code can be passed safely to exported
   symbols.
+- Fix quote-mask scanning so newline/high bytes after a closing quote no
+  longer force slow string fallback; include high-byte masks and validate UTF-8
+  on fast-path strings/keys; add early exit for single-whitespace runs.
+- Fix `ALLOW_INVALID_UNICODE` control-character acceptance and in-place escape
+  error offsets observed in JSONTestSuite mode sweeps.
+- Fix pool parse-failure `used` reset and insitu pool `used` accounting.
 
 ### Changed
 
@@ -46,10 +77,63 @@ Entries are generated from conventional commit subjects.
   C API query member scans into separate loops with an inlined fast-key matcher.
 - Add a SWAR short-decimal fast path to the number parser for non-negative
   decimals with up to eight fractional digits.
+- Streamline the strict default/INSITU/pool parser (`parse_doc_strict_v2`):
+  32-byte per-string SIMD quote/backslash/control/high scanning with in-place
+  NUL termination, inline SIMD whitespace skipping, compact key-colon fast
+  path, unchecked-load SIMD UTF-8 validation, a 32-byte-segment strict
+  in-place string decoder with 4/8-byte copies, branched negative-integer node
+  stores, and direct `vec.free_u32` raw-document release. Record the 3x15
+  evidence round in `results/evidence_insitu_pool_opt3.json/.csv`,
+  `results/evidence_mem_opt3.txt`, `docs/EVIDENCE.md` §16 and
+  `docs/BENCHMARKS.md` (0/12 full-pass insitu/pool; partial 14/60 and 16/60;
+  34KB isolated free 44 ns in the saved rerun / 37 ns earlier probe; 5MB RSS
+  native/insitu below yyjson in the saved probe, pool above in that rerun).
+- Document INSITU mutation/borrow lifetime, pool arena semantics/lifetime,
+  read flags, raw path lookup, error offsets and unsupported flags in
+  `include/anjson.h`, `docs/C_API.md`, `docs/VALIDATION.md` and READMEs.
+- Align `ALLOW_INVALID_UNICODE` with yyjson for unescaped control bytes,
+  fix pool `used` accounting (insitu excludes borrowed input; failures reset
+  `used`), and align in-place string-escape error positions with the validator
+  where applicable.
+
 - Outline cold complex string decoding helpers from the minified fast parser.
 - Streamline the minified fast parser loop and container close handling,
   removing the mode flag and redundant separator reloads.
 - Mark internal fast-parse helpers private.
+
+- Add a cached-window strict parser (`parse_doc_strict_v2`) for strict
+  default/INSITU/pool reads: 64-byte quote/backslash/control/high-byte mask
+  cache reused across adjacent strings, UTF-8 validation for high-byte
+  strings without escape-decoder fallback, 32-byte digit-mask number parsing
+  with a small-integer path, inline short-whitespace path, and header-scratch
+  DOM capacity/ownership state. Record the 3x15 evidence round in
+  `results/evidence_insitu_pool_opt2.json/.csv`, `docs/EVIDENCE.md` §15 and
+  `docs/BENCHMARKS.md` (0/12 representative corpora full-pass either mode;
+  34KB free and 5MB default RSS targets still missed).
+
+### Tests
+
+- Add extended-flag expected-behaviour tests (hex/plus/dot numbers, ext
+  escapes, Unicode/vertical whitespace, single quotes, unquoted/escaped keys,
+  unescaped controls, JSON5 combinations) and expand the yyjson differential
+  to 3,240 pairs (0 acceptance/value diffs; 321 offset differences); audit 89
+  JSON5-suite files with 0 diffs. Record the follow-up 3x5 evidence round in
+  `results/evidence_insitu_pool_final.json/.csv` (EVIDENCE §14): 12 real
+  corpora still 0/12 full-pass insitu/pool <=0.769x, 34KB isolated free
+  minimum 47-51 ns (target 45.9 ns unmet), 5MB default peak RSS 12188 KB vs
+  yyjson-default 11860 KB (unmet, insitu/pool slightly above in this run);
+  `json_read_modes_smoke` 1008 checks, `read_modes_c_smoke` 3379 checks,
+  parity 113/deep/reuse ASan, fuzz 2000 normal + 200 ASan, pool 1000-cycle RSS
+  delta 0 KB (1792 -> 1792 KB).
+- Extend C API smoke coverage with INSITU mutation/borrow/guard tests, pool
+  init/reset/error/reuse tests, flags expected-behaviour tests, yyjson
+  differential values, deep 10k/100k in default/INSITU/pool modes, and pool
+  1000-cycle RSS stability (`1784 -> 1784 KB`).
+- Evidence-round results recorded honestly: INSITU/pool pass all five
+  <=0.769x metrics on only 1/14 corpora each (`npm_typescript` insitu and `5m`
+  pool), with parse misses on whitespace/string-heavy corpora, 34KB free
+  `58.6 ns` isolated vs `45.9 ns` target, and 5MB default peak RSS `12180 KB`
+  vs `yyjson-default 11856 KB` in the recorded run; see `docs/EVIDENCE.md` §13.
 
 ### Performance
 
@@ -93,6 +177,12 @@ Entries are generated from conventional commit subjects.
   <=0.769x of yyjson native; citm/github_openapi query and
   natural_earth_places/vega_flights parse remain above target as measured in
   `docs/EVIDENCE.md` section 10.
+- Streamline the in-place/strict parser: single-load 32-byte simple number
+  scanning (integer and decimal), SIMD whitespace/trivia skipping, 32-byte
+  UTF-8 validation including four-byte sequences, a 32-byte quote/high-byte
+  mask cache for short strings, length-based DOM node capacity estimates,
+  skipping raw array child-table construction when no array has 64+ children,
+  and an untracked u32-vector backing allocation for the small-document blob.
 - Optimize the standard-corpus C API path: resolve pointer paths directly on
   the raw DOM arena, cache query prefixes per document, remove the old
   segment-table cache from the hot path, and trim object key scans.

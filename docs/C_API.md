@@ -83,8 +83,59 @@ library concurrently.
 | `ANJSON_TYPE_STRING` = 5 | string |
 | `ANJSON_TYPE_ARRAY` = 6 | array |
 | `ANJSON_TYPE_OBJECT` = 7 | object |
+| `ANJSON_TYPE_RAW` = 8 | raw number token (`NUMBER_AS_RAW` / `BIGNUM_AS_RAW`) |
 
-These match `value_type` / `path_type` in [`docs/API.md`](API.md).
+These match `value_type` / `path_type` in [`docs/API.md`](API.md) (with 8
+added for raw-number read modes).
+
+### Read flags (`anjson_read_flag`)
+
+Bit positions match yyjson 0.13.0 for the supported subset. All flags except
+`NOFLAG` are read-mode flags for `anjson_parse_ex`, `anjson_parse_insitu` and
+`anjson_pool_parse`:
+
+| Flag | Value | Behaviour |
+| --- | ---: | --- |
+| `ANJSON_READ_INSITU` | `1<<0` | Mutate the writable input buffer in place (see INSITU below) |
+| `ANJSON_READ_STOP_WHEN_DONE` | `1<<1` | Stop after the first complete JSON value; ignore trailing bytes |
+| `ANJSON_READ_ALLOW_TRAILING_COMMAS` | `1<<2` | Allow one trailing comma before `]`/`}` |
+| `ANJSON_READ_ALLOW_COMMENTS` | `1<<3` | Allow `//` line and `/* ... */` block comments |
+| `ANJSON_READ_ALLOW_INF_AND_NAN` | `1<<4` | Accept case-insensitive `inf`, `infinity`, `nan` with optional leading `-` |
+| `ANJSON_READ_NUMBER_AS_RAW` | `1<<5` | Every number (including inf/nan literals when allowed) becomes `ANJSON_TYPE_RAW`; read bytes with `anjson_path_raw` |
+| `ANJSON_READ_ALLOW_INVALID_UNICODE` | `1<<6` | Allow invalid UTF-8 and unescaped control bytes inside strings (invalid escape sequences still fail) |
+| `ANJSON_READ_BIGNUM_AS_RAW` | `1<<7` | Numbers outside signed/unsigned 64-bit integer range or finite double range become `ANJSON_TYPE_RAW`; overridden by `NUMBER_AS_RAW` |
+| `ANJSON_READ_ALLOW_BOM` | `1<<8` | Skip one UTF-8 BOM at the start of input |
+| `ANJSON_READ_ALLOW_EXT_NUMBER` | `1<<9` | Allow extended numbers: hexadecimal `0x...`, leading `+`, leading/trailing decimal point (`.5`, `5.`, `5.e2`) |
+| `ANJSON_READ_ALLOW_EXT_ESCAPE` | `1<<10` | Allow extended string escapes: `\a`, `\v`, `\?`, `\e`, `\0`, `\'`, `\xNN`, line continuations and unknown escapes (backslash dropped); `\1`-`\9` still fail |
+| `ANJSON_READ_ALLOW_EXT_WHITESPACE` | `1<<11` | Allow VT/FF, U+2028/U+2029, NBSP, BOM and other Unicode Zs whitespace between tokens and in comments |
+| `ANJSON_READ_ALLOW_SINGLE_QUOTED_STR` | `1<<12` | Allow strings and keys enclosed in single quotes |
+| `ANJSON_READ_ALLOW_UNQUOTED_KEY` | `1<<13` | Allow unquoted object keys (identifier start/next, non-ASCII code points, `\u` escapes) |
+| `ANJSON_READ_ALLOW_UNESCAPED_CTRL` | `1<<14` | Allow unescaped U+0000..U+001F in strings except LF/CR |
+
+`ANJSON_READ_JSON5` is the composite of bits 2, 3, 4 and 9..14 (trailing
+commas, comments, inf/nan and the six extension flags above). Unsupported
+flag bits (bit 15 and above) are rejected with
+`ANJSON_ERR_INVALID_ARGUMENT` and `error->offset = 0`. New read-mode entry
+points accept inputs up to 16,777,215 bytes; larger inputs return
+`ANJSON_ERR_INVALID_ARGUMENT` (existing `anjson_parse` keeps its >16 MB legacy
+path). The extension flags run through the in-place flag parser, which is
+correctness-tested against yyjson 0.13.0 rather than performance-tuned.
+
+### `anjson_parse_error`
+
+```c
+typedef struct anjson_parse_error {
+    int64_t code;   /* 0 success; -1 invalid arg; -2 no memory; -4 parse error */
+    size_t offset;  /* 1-based byte offset for parse errors, else 0 */
+} anjson_parse_error;
+```
+
+`error` may be `NULL`. Parse errors report a 1-based byte offset; for default
+`anjson_parse` (and pool/insitu default flags where applicable) this follows
+`anjson_validate`, while flag-enabled in-place reads report the active parser's
+detected 1-based position (which can differ from `anjson_validate`/yyjson error
+positions on malformed escape sequences; see the flags classification in
+`docs/VALIDATION.md`).
 
 ## Functions
 
@@ -98,7 +149,72 @@ arguments, and to the 1-based byte offset of the parse error for invalid JSON.
 
 ### `void anjson_free(int64_t doc)`
 
-Release the DOM and input copy owned by `doc`. `doc <= 0` is a no-op.
+Release the DOM and input copy owned by `doc`. `doc <= 0` is a no-op. For a
+document created from an `anjson_pool` or from `ANJSON_READ_INSITU`, only the
+document's DOM storage is released/reset; the caller-owned input buffer (and
+pool buffer) are never freed. For pool documents this is O(1) (it resets the
+pool used counter); for other documents it frees the document's own arena.
+
+### Extended read API: INSITU, pool and flags
+
+```c
+int64_t anjson_parse_ex(const uint8_t *data, size_t len, uint32_t flags,
+                        anjson_pool pool, anjson_parse_error *error);
+int64_t anjson_parse_insitu(uint8_t *data, size_t len, uint32_t flags,
+                            anjson_parse_error *error);
+anjson_pool anjson_pool_init(void *buffer, size_t size);
+void anjson_pool_free(anjson_pool pool);
+int64_t anjson_pool_reset(anjson_pool pool);
+size_t anjson_pool_used(anjson_pool pool);
+int64_t anjson_pool_parse(anjson_pool pool, const uint8_t *data, size_t len,
+                          uint32_t flags, anjson_parse_error *error);
+int64_t anjson_path_raw(int64_t doc, const uint8_t *path, size_t path_len,
+                        uint8_t *out, size_t cap, size_t *out_len);
+```
+
+- **`anjson_parse_ex(data, len, flags, pool, error)`** parses with the read
+  flags above. `pool == 0` uses the default runtime allocator; `pool > 0` uses
+  an arena created with `anjson_pool_init`. Without `ANJSON_READ_INSITU`, the
+  input is copied into private storage owned by the document. With
+  `ANJSON_READ_INSITU`, the caller's writable buffer is parsed in place and
+  retained: strings and raw number tokens borrow that buffer, so it must stay
+  alive until `anjson_free(doc)`.
+- **`anjson_parse_insitu(data, len, flags, error)`** is
+  `anjson_parse_ex(data, len, flags | ANJSON_READ_INSITU, 0, error)`. `data`
+  must point to writable memory of at least `len` bytes.
+- **INSITU buffer semantics (matches yyjson 0.13.0):** the parser writes only
+  inside `[data, data + len)` (verified with guard bytes/sentinel tests). For
+  every string and key it replaces the closing `"` with a NUL byte; escaped
+  strings (`\n`, `\uXXXX`, surrogate pairs, ...) are decoded in place toward
+  the start of the string and NUL-terminated at their decoded end (remaining
+  original escape bytes after the NUL are left untouched). Query accessors copy
+  decoded values out; `anjson_free` never touches the input buffer. Raw number
+  tokens borrow the input bytes unchanged and are copied by `anjson_path_raw`.
+  The input buffer must remain valid for the entire document lifetime; freeing
+  or reusing it before `anjson_free(doc)` is undefined behavior. No padding
+  beyond `len` bytes is required by anjson (unlike yyjson's
+  `YYJSON_PADDING_SIZE`).
+- **Pool arena:** `anjson_pool_init(buffer, size)` creates an arena in
+  caller-provided memory and returns an opaque handle (`> 0`) or `0` on invalid
+  arguments. The buffer is aligned/used by the library and is not freed by
+  `anjson_pool_free`; minimum usable total size is 512 bytes. A pool holds one
+  live document at a time: `anjson_pool_parse` resets the arena on every call
+  (invalidating any earlier document handle from that pool), parses into it,
+  and allocates nothing from the AnLang heap. If the arena is too small it
+  returns `0` with `error->code = ANJSON_ERR_NO_MEMORY`. `anjson_free(doc)` for
+  a pool document is O(1) and sets `anjson_pool_used(pool)` back to 0;
+  `anjson_pool_reset(pool)` does the same without a document, returning 0 or
+  `-1` for an invalid handle; `anjson_pool_free(pool)` forgets the handle
+  (subsequent uses return invalid-argument). `anjson_pool_used(pool)` reports
+  `368 + 16 * node_count + copied_input_len` bytes for non-insitu parses and
+  `368 + 16 * node_count` for insitu parses (excluding the borrowed input).
+  There is no callback allocator API; custom allocators are supported by
+  pointing the pool at caller-owned memory (e.g. a slab/mmap/arena region).
+- **Raw numbers:** with `NUMBER_AS_RAW`/`BIGNUM_AS_RAW`, matching values have
+  `anjson_type`/`anjson_path_type == ANJSON_TYPE_RAW` (8), typed numeric path
+  getters return their fallback, and `anjson_path_raw` copies the original
+  token bytes using the same two-phase buffer contract as
+  `anjson_path_string` (returns `-3` for missing/non-raw paths).
 
 ### `uint32_t anjson_type(int64_t doc)`
 
@@ -809,14 +925,31 @@ same-source benchmark comparison.
   path before falling back to `str.parse_f64_or`. The mutable fast writer
   scans string bodies in 16/32-byte SIMD chunks and keeps compact container
   frames in its stack buffer.
+- **Strict read parser.** Default `anjson_parse` (small-document single blob
+  and runtime path), `anjson_parse_ex`/`anjson_parse_insitu` and pool parses
+  with no read flags use the strict parser (`parse_doc_strict_v2`): keys and
+  value strings are scanned with a 32-byte SIMD quote/backslash/control/high
+  mask, high-byte strings use unchecked-load SIMD UTF-8 validation, the
+  strict in-place decoder (`v3_decode_string`) scans 32-byte segments and
+  writes the NUL terminator at the decoded end, whitespace skipping is inline
+  SIMD, simple integer/decimal tokens use a 32-byte digit mask, and DOM
+  capacity/ownership live in header scratch. Behaviour, node/layout, query
+  results, mutation semantics (including NUL-terminated keys/strings) and
+  1-based error offsets are unchanged; inputs with read flags still use the
+  in-place flag parser, and inputs above 16,777,215 bytes use the legacy path.
 - **Exported symbols.** Only the functions listed above are exported:
 
   ```text
   anjson_parse            anjson_free
+  anjson_parse_ex         anjson_parse_insitu
+  anjson_pool_init        anjson_pool_free
+  anjson_pool_reset       anjson_pool_used
+  anjson_pool_parse
   anjson_type             anjson_path_type
   anjson_path_len         anjson_path_u64
   anjson_path_i64         anjson_path_f64
   anjson_path_bool        anjson_path_string
+  anjson_path_raw
   anjson_validate         anjson_minify
 
   anjson_doc_root         anjson_val_type
@@ -890,13 +1023,14 @@ same-source benchmark comparison.
   validation.
 - Only Linux ELF x86-64 is currently supported by `anlangc build --shared`;
   Windows/macOS export support depends on the AnLang toolchain.
-- The library exposes byte-buffer strings, scalar lookups, read-only DOM
-  access/iteration and RFC 6901 pointer resolution, parsed-DOM and mutable-DOM
-  writers/mutation, the compact streaming builder/writer, and validation/minify
-  entry points; there is no streaming parser, deep-copy/equality helper,
-  `add_json_from_doc` helper or callback interface in the C ABI yet. Builder
-  serialization is compact only and rejects non-finite doubles; DOM writers
-  support compact/pretty and the yyjson-compatible flag set.
+- The library exposes byte-buffer strings, scalar lookups, INSITU/pool/flags
+  read modes, read-only DOM access/iteration and RFC 6901 pointer resolution,
+  parsed-DOM and mutable-DOM writers/mutation, the compact streaming
+  builder/writer, and validation/minify entry points; there is no streaming
+  parser, DOM equality helper, `add_json_from_doc` helper or callback
+  allocator interface in the C ABI yet. Builder serialization is compact only
+  and rejects non-finite doubles; DOM writers support compact/pretty and the
+  yyjson-compatible flag set.
 - The mutable DOM stores 80-byte nodes in chunks that start at 256 nodes and
   grow with the document up to 8192 nodes, with a 6-child inline slot; flows
   wider than 6 children allocate an overflow array. A parsed mutable document
@@ -905,6 +1039,18 @@ same-source benchmark comparison.
   the mutable nodes. `anjson_mut_*` is single-threaded like the read-only
   handles, and a value handle must not be attached to two parents
   simultaneously.
+- Read flags cover bits 0..14 (INSITU through ALLOW_UNESCAPED_CTRL), matching
+  yyjson 0.13.0 positions; bits 15 and above are rejected as invalid arguments.
+  New read-mode entry points reject inputs larger than 16,777,215 bytes. Error
+  status codes are anjson's negative `anjson_status` values rather than
+  yyjson's positive `yyjson_read_code` values, and error offsets are 1-based
+  (parser-position based in flag modes; 321 of 3,240 differential pairs have a
+  position difference from yyjson, mostly malformed escape cases). There is no
+  allocator-callback API: external memory is provided as a fixed caller arena
+  through `anjson_pool_init`.
+- `anjson_pool_init` accepts only a caller-provided arena buffer (fixed memory,
+  minimum 512 bytes); free/reset are O(1), but a pool document is invalidated by
+  the next parse/reset on that pool and has no callback-based grow semantics.
 - Strings returned by `anjson_path_string` can contain arbitrary bytes
   including NUL; always use the returned length and do not rely on NUL
   termination unless you allocated `cap >= len + 1`.

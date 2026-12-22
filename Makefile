@@ -21,7 +21,7 @@ BENCH_ANL := tests/bench/json/bench.anl \
         bench-evidence json-testsuite-test fuzz-json lib capi-test builder-test \
         doc-writer-test mutable-test mutable-diff-test yyjson-compat yyjson-compat-test \
         bench-yyjson-compat bench-json-builder fetch-corpora evidence-suites \
-        bench-dom-access dom-access-parity clean
+        bench-dom-access dom-access-parity read-modes-test clean
 
 all: build
 
@@ -43,7 +43,7 @@ build: prepare
 
 lib: $(BUILD)/libanjson.so
 
-$(BUILD)/libanjson.so: src/capi.anl src/anjson.anl src/builder.anl src/writer.anl src/f64tables.anl include/anjson.h | prepare
+$(BUILD)/libanjson.so: src/capi.anl src/anjson.anl src/builder.anl src/writer.anl src/mutable.anl src/f64tables.anl include/anjson.h | prepare
 	$(ANLANGC) build --shared src/capi.anl -o $@
 
 capi-test: lib
@@ -57,6 +57,16 @@ capi-test: lib
 		./$(BUILD)/capi_c_smoke_abi; \
 	else \
 		echo "capi-test: C compiler '$(CC)' not found; skipped C smoke"; \
+	fi
+
+read-modes-test: lib
+	python3 tests/json_read_modes_smoke.py
+	@if command -v $(CC) >/dev/null 2>&1; then \
+		$(CC) -std=c11 -O2 -Wall -Wextra -Werror -Iinclude tests/read_modes_c_smoke.c \
+			-L$(BUILD) -lanjson -Wl,-rpath,'$$ORIGIN' -lm -o $(BUILD)/read_modes_c_smoke && \
+		./$(BUILD)/read_modes_c_smoke; \
+	else \
+		echo "read-modes-test: C compiler '$(CC)' not found; skipped C smoke"; \
 	fi
 
 builder-test: lib
@@ -109,7 +119,7 @@ yyjson-compat-test: yyjson-compat
 	python3 tests/yyjson_compat_smoke.py
 
 
-test: check build parity smoke capi-test builder-test doc-writer-test mutable-test mutable-diff-test
+test: check build parity smoke capi-test builder-test doc-writer-test mutable-test mutable-diff-test read-modes-test json-testsuite-test fuzz-json
 
 parity:
 	python3 tests/json_native_parity.py

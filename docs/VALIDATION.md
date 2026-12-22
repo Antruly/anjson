@@ -551,11 +551,76 @@ Limitations of the fuzz run:
   skipped (relax `ulimit -v` to run it). `make fuzz-json` is optional and not
   part of the default CI target.
 
+## INSITU, pool and read flags
+
+The extended read ABI (`anjson_parse_ex`, `anjson_parse_insitu`, pool
+`anjson_pool_init/free/reset/used/parse`, and `anjson_path_raw`) is covered by
+`tests/json_read_modes_smoke.py` (ctypes) and `tests/read_modes_c_smoke.c`
+(C11, `make read-modes-test`).
+
+### Tests and observed results
+
+- `make check build lib builder-test capi-test read-modes-test` (under
+  `ulimit -v 2000000`): `capi_smoke ok (92 checks)`, `capi_c_smoke ok
+  (82 checks)`, `builder_smoke: 789 checks ok`, `builder_c_smoke: 64 checks
+  ok`, `json_read_modes_smoke ok (1008 checks)`, `read_modes_c_smoke ok (3379
+  checks)`.
+- `make json-testsuite-test`: JSONTestSuite y 95/95, n 188/188, i accepted
+  6/rejected 29; C ABI consistency failures 0; native AnLang 318/318 matched;
+  yyjson 0.13.0 default y 95/95, n 188/188, i 6/29; i_ differences 0; deep
+  10k/100k arrays and objects pass (C ABI and direct).
+- INSITU/pool mode sweep over the same 318 JSONTestSuite files (ctypes
+  script): y 95/95 accepted, n 188/188 rejected, i accepted 6/rejected 29 in
+  default, INSITU and pool modes; acceptance/root-type/root-len mismatches 0.
+  Error offsets matched default on 313/318 files; 5 malformed-escape files
+  differ in which position inside the escape the in-place string decoder
+  reports (all remain 1-based in `1..len+1`, same `ANJSON_ERR_PARSE`).
+- Flag differential against yyjson 0.13.0 (`json_read_modes_smoke.py`):
+  3,240 input/flag pairs (all 15 supported flags bits 0..14 individually,
+  combinations including composite JSON5, and INSITU), acceptance differences
+  0, canonical root value differences 0 (raw tokens, strings, numbers,
+  booleans, null, container roots). Error offsets on rejected pairs:
+  1,685 matched `anjson_offset == yyjson_pos + 1`; 321 differed (1-based
+  parser position vs yyjson's error position on malformed escapes,
+  structures and literals). A separate audit of the 89 JSON5 official
+  `.json/.json5/.js` files with the composite JSON5 flags gives 0
+  acceptance/value differences against yyjson 0.13.0.
+- `make parity` (113 cases, deep=2000/10000, reuse=1000, ASan batched) passes;
+  `make fuzz-json` 2000 normal cases seed 20261221 matches yyjson default with
+  0 disagreements / 0 consistency/free failures; the 200-case ASan batch passes
+  when run with relaxed `ulimit -v` (ASan shadow reservation requires it).
+- INSITU buffer/lifetime checks: sample mutation matches yyjson
+  (`"a\0:12,"s\0:"hi\nA\0u0041",...`); guard bytes before/after an exact-length
+  buffer stay untouched; an unaligned `data` pointer parses; `anjson_free`
+  leaves the input buffer byte-identical; embedded NUL works with
+  `ALLOW_INVALID_UNICODE` (explicit length preserved); C11 guard-page tests
+  (`mmap` + `PROT_NONE` before/after the input page boundary) pass for INSITU,
+  `parse_ex` and pool-insitu.
+- Pool checks: invalid init NULL/too-small returns 0; parse/query/type values
+  match default; `used` includes copied input and excludes borrowed input;
+  `anjson_free` sets `used` to 0; failed parse returns `ANJSON_ERR_PARSE` with
+  positive offset and `used=0`, and the pool is reusable; too-small pool
+  returns `ANJSON_ERR_NO_MEMORY`; freed pool handles are rejected; 1000
+  parse/free cycles on one pool pass with `used` reset each cycle and measured
+  VmRSS before/after `1792/1792 KB` (delta 0; second 1000-cycle batch delta 0).
+- Deep nesting 10k/100k in default, INSITU and pool modes passes (C11 and
+  ctypes); maximum input length for new read modes is 16,777,215 bytes.
+
+### Flags classification vs yyjson 0.13.0
+
+| Class | Items |
+| --- | --- |
+| Aligned semantics (differential acceptance/value 0 diffs) | `INSITU` in-place mutation/unescaping, `STOP_WHEN_DONE`, `ALLOW_TRAILING_COMMAS`, `ALLOW_COMMENTS`, `ALLOW_INF_AND_NAN` (case-insensitive inf/infinity/nan, optional leading `-`; `+Infinity` rejected without `ALLOW_EXT_NUMBER`, accepted as `+inf` with it), `NUMBER_AS_RAW` (all numbers and inf/nan literals as raw tokens), `ALLOW_INVALID_UNICODE` (invalid UTF-8 and unescaped control bytes allowed; invalid escapes still rejected), `BIGNUM_AS_RAW` (integers outside 64-bit signed/unsigned and real numbers outside finite double range; overridden by `NUMBER_AS_RAW`), `ALLOW_BOM` (one leading BOM), `ALLOW_EXT_NUMBER` (hex `0x`, leading `+`, leading/trailing dot), `ALLOW_EXT_ESCAPE` (extra/hex/line-continuation/unknown escapes), `ALLOW_EXT_WHITESPACE` (VT/FF and Unicode separators), `ALLOW_SINGLE_QUOTED_STR`, `ALLOW_UNQUOTED_KEY` (identifier plus `\u` escapes), `ALLOW_UNESCAPED_CTRL` (non-EOL controls), and composite `ANJSON_READ_JSON5`. |
+| Documented differences / limits | anjson error codes use negative `anjson_status` values (`-4` parse, `-2` no memory, `-1` invalid argument) rather than yyjson positive read codes; offsets are 1-based and 321/3,240 differential pairs report a different error position; extension/JSON5 flags use the in-place flag parser and are not performance-tuned; unsupported bits are 15 and above; new read modes cap input at 16,777,215 bytes; pool uses a caller-provided arena (no allocator callback API); `anjson_parse_ex`/pool support only one live document per pool. |
+
 ## Known limitations and gaps
 
-- **C ABI zero-copy/borrow/INSITU:** absent in anjson; requires a compiler
-  primitive to expose a C `(rawptr u8, len)` as a zero-copy AnLang string
-  view. yyjson INSITU is measured with explicit copy accounting.
+- **C ABI zero-copy/borrow/INSITU:** now implemented via
+  `anjson_parse_insitu`/`ANJSON_READ_INSITU` and `anjson_parse_ex`; input is
+  borrowed for string/raw tokens, unescaped in place with NUL termination, and
+  must stay alive until `anjson_free`. Pool mode uses a caller-provided fixed
+  arena (minimum 512 bytes), not a callback allocator; pool parse allocates
+  nothing from the AnLang heap.
 - **Mutable DOM and incremental/streaming parsing:** absent in anjson;
   yyjson's `yyjson_incr_*` and mutable DOM APIs are not compared.
 - **Error offsets:** 1-based byte offsets in `1..len+1`; empty input reports
@@ -573,3 +638,87 @@ Limitations of the fuzz run:
   small differences should be read with the raw samples in
   `build/bench_corpora.json`.
 
+
+### Follow-up round results
+
+The follow-up round (`results/evidence_insitu_pool_final.json/.csv`, EVIDENCE
+§14) implements read flags bits 9..14/JSON5 and measures the parser/free/RSS
+work. The 12 representative corpora still do **not** reach all-metrics
+<=0.769x on either INSITU or pool (0/12 full-pass each; partial pass counts and
+full ratios are in EVIDENCE §14.1), 34KB isolated free minimum was 47-51 ns vs
+the 45.9 ns target, and 5MB peak RSS remained above yyjson-default (12188 vs
+11860 KB; insitu 12144 vs 11996 KB; pool 12124 vs 12080 KB in that run).
+Tests after the final changes: json_read_modes_smoke 1008 checks,
+read_modes_c_smoke 3379 checks, JSONTestSuite 318 files with 0 mode
+mismatches, flag differential 3,240 pairs with 0 acceptance/value differences
+(321 offset differences), 89 JSON5 files with 0 diffs, parity 113
+cases/deep=2000/10000/reuse=1000 ASan under relaxed ulimit, fuzz 2000 normal +
+200 ASan, pool 1000-cycle VmRSS delta 0 KB (1792 -> 1792 KB).
+
+### Second follow-up round results
+
+The second follow-up round (`results/evidence_insitu_pool_opt2.json/.csv`,
+EVIDENCE §15) replaces the strict default/INSITU/pool parser with the
+cached-window `parse_doc_strict_v2` and records 3 alternating passes x 15
+rounds. The 12 representative corpora still do **not** reach all five metrics
+<=0.769x on either mode (0/12 full-pass each; partial passes 19/60 INSITU and
+23/60 pool; query and pool-free pass most cells, parse/parse+free still miss on
+string/whitespace-heavy corpora and pool parse includes the input copy). 34KB
+isolated free minimum was 48.9 ns on CPU2 (56.6 ns loaded CPU0; tiny `{}`
+floor 32.3-37.4 ns) vs the 45.9 ns target; 5MB default peak RSS was 12068 KB vs
+yyjson-default 11700 KB (insitu 12140 vs 11860 KB; pool 12164 vs 12080 KB;
+recorded as unmet with run variance in §14).
+
+Correctness after the final changes (`7a3fdf8`): full `TMPDIR=/tmp make
+test` passed (exit 0) and `make check build lib builder-test capi-test
+read-modes-test yyjson-compat-test` passed
+(`capi_smoke 92`, `capi_c_smoke 82`, `builder_smoke 789`,
+`builder_c_smoke 64`, `json_read_modes_smoke 1008`, `read_modes_c_smoke
+3379`, `yyjson_compat_c_smoke 487`/33 symbols); `json_smoke.py`,
+`json_corpus.py` (43 cases), `json_query_smoke.py`, `json_writer_smoke.py`,
+`json_unescape_smoke.py`, `json_pointer_smoke.py` passed; JSONTestSuite 318
+files y 95/95, n 188/188, i accepted 6/rejected 29, 318/318 native consistency,
+mode sweep 0 mismatches; flag differential 3,240 pairs 0 acceptance/value
+diffs and 89 JSON5 files 0 diffs; parity 113 cases with deep=2000/10000 and
+reuse=1000 passed under relaxed `ulimit -v`; fuzz 2000 normal + 200 ASan passed;
+pool 1000-cycle VmRSS delta 0 KB (1796 -> 1796 KB). ASan tests require relaxed
+`ulimit -v` because the shadow mapping does not fit under the 2 GiB cap.
+
+### Third follow-up round results
+
+The third follow-up round (`results/evidence_insitu_pool_opt3.json/.csv`,
+EVIDENCE §16) uses the same 12 representative corpora, manifest iteration
+counts, 3 alternating passes x 15 rounds and pinned CPU 0 protocol after
+streamlining the strict scanner, UTF-8 validation and strict in-place string
+decoder (`bf1d36a`, `44137b6`). It records **0/12 full-pass INSITU and 0/12
+full-pass pool** (partial passes 14/60 and 16/60); parse/parse+free/
+parse+query+free still exceed 0.769x on most corpora and query misses some
+object-heavy corpora in this high-load run. Raw per-round samples and all
+min/median/p10/p90 values are in the JSON/CSV; host load was
+`[10.47, 10.69, 10.27]` -> `[13.72, 11.94, 10.85]` and checksums matched
+(0 anomalies).
+
+`results/evidence_mem_opt3.txt` records the same-session probes: 5MB peak RSS
+native `12184` vs yyjson-default `12188` KB (pass), insitu `11888` vs
+`12168` KB (pass), pool `12140` vs `11848` KB (miss in the saved rerun;
+earlier probe 11836 vs 12004 KB, run variance ~0.3 MB). Isolated 34KB native
+free minimum was `44 ns` in the saved CPU2 rerun (earlier probe `37 ns`;
+range `37-61 ns` under concurrent load; pool O(1) `20-31 ns`) vs the `45.9 ns`
+target, and pool 1000-cycle VmRSS delta remained 0 KB.
+
+Correctness after the final changes (`44137b6`): `make check` passed;
+`TMPDIR=/tmp make test` under `ulimit -v 2000000` reached parity and failed at
+ASan shadow allocation, so ASan-touching gates were rerun without the virtual
+memory cap: parity passed `113 cases, deep=2000/10000, reuse=1000` (including
+ASan leak checks), `make smoke` passed all six scripts plus
+`build/anjson_smoke`, and `make capi-test builder-test read-modes-test`
+passed (`capi_smoke 92`, `capi_c_smoke 82`, `builder_smoke 789`,
+`builder_c_smoke 64`, `json_read_modes_smoke 1008`, `read_modes_c_smoke
+3379` with pool 1000-cycle VmRSS delta 0 KB). `make yyjson-compat-test`
+passed (`487` C checks, 33 exported symbols); JSONTestSuite 318 files
+(y 95/95, n 188/188, i accepted 6 / rejected 29, 318/318 native consistency,
+mode sweep 0 mismatches, 5 offset differences) and the 3,240-pair yyjson flags
+differential (0 acceptance/value diffs) passed; `fuzz_json_capi.py --cases
+2000 --no-asan` and the 200-case ASan fuzz batch passed with 0
+disagreements/consistency/free failures. ASan requires removing `ulimit -v`
+because its shadow mapping cannot fit under 2 GiB.
