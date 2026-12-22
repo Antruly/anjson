@@ -356,8 +356,8 @@ byte-identical between anjson and yyjson.  The slow `(1,3)` pair is included.
 | `results/evidence_baseline_samples.csv` | 5,250 raw round rows (corpus, workload, config, pass, round, sums, checksums, output length/hash) | `2e89f66751bc194c8512d947fdc3c00747dae4c21bfdccd7fdcac225538925a2` |
 | `results/suites_baseline.json` | Suite tree verification and per-file/aggregate audit counts and mismatch details | `02168c75bd386592192a22e02d718b68368ca94c3e7006c4e670f2d1b33fbc49` |
 | `results/json_builder_baseline.json` | Existing builder benchmark raw rounds and output checks | `6c8bc443b40df5b5769ba2ad99b51eaeef36990d1e33976bf000379d365820cf` |
-| `results/dom_access_evidence.json` | DOM access/iteration/pointer benchmark method, 12 corpora, 48 cells min/median/p10/p90, raw round samples, checksums, hashes | `c5f6db669676011f4433c9c4c1b7a0693ccff82ec0f66e4ba50a97c8eb21314c` |
-| `results/dom_access_evidence_samples.csv` | 4,320 raw DOM access round rows | `fa6731e936a7ab8885ba8d3d00e248ae9f9eacdd2575d254f1a681022ae09919` |
+| `results/dom_access_evidence.json` | DOM access/iteration/pointer benchmark method, 12 corpora, 48 cells min/median/p10/p90, raw round samples, checksums, hashes | `2abe335184dcaccc71e60179e85c22019b7792684c978c81f42034a0af0b909f` |
+| `results/dom_access_evidence_samples.csv` | 4,320 raw DOM access round rows | `f45d9108b8c3ab9972b18321c07acdf6fd6c325d78c255250bd5867db853616a` |
 
 Make targets added: `make fetch-corpora`, `make evidence-suites`,
 `make bench-evidence` (in addition to existing targets).  `make check` (including
@@ -437,33 +437,35 @@ escaped syntax; plus 39 handcrafted edge paths) against yyjson 0.13.0
 (`yyjson_ptr_getx`): 234/234 aligned; documented argument difference:
 `anjson_ptr_get(doc, NULL, 0)` returns root while `yyjson_ptr_getn(root, NULL,
 0)` rejects NULL. `tests/capi_smoke.py` (1,316 checks) and
-`tests/capi_c_smoke.c` (250 checks, run in both inline and
+`tests/capi_c_smoke.c` (283 checks, run in both inline and
 `ANJSON_NO_FAST_INLINE` ABI-only modes) cover objects/arrays/nesting/empty
-containers/duplicate keys/Unicode+escaped+NUL keys/long strings/numbers/bool/
-null/raw/iterator order/pointer boundaries and mixed inline/exported handles.
+containers/duplicate keys/Unicode+escaped+NUL keys/escaped+long strings/
+numbers/bool/null/raw/iterator order/pointer boundaries, mixed inline/exported
+handles, nested `arr_get` bounds at indices 0..6, key lengths 1..65, long keys
+sharing first/last bytes, mutable key buffers, embedded NUL keys and a
+>65534-byte key fallback.
 
 Performance evidence uses the same 12 standard+representative manifest corpora
 as above (SHA-256 verified) and the shared C harness
 `tests/bench/cabi/dom_access_bench.c`; full table, method, hashes and failed
 cells are in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md#dom-access-iteration-and-json-pointer-c-abi-testsbenchbench_dom_accesspy).
 Protocol: 3 alternating passes x 15 rounds per corpus, pinned to one P-core
-(CPU 6), per-corpus iteration counts from the manifest for
+(CPU 0), per-corpus iteration counts from the manifest for
 whole-document traversal (`obj`/`arr`), 20-50 paths per corpus for `ptr`
 (hits+misses), 15,000 8-op sets/round for `acc`; checksums identical between
 libraries and across rounds. Raw data: `results/dom_access_evidence.json`
-(sha256 `c5f6db669676011f4433c9c4c1b7a0693ccff82ec0f66e4ba50a97c8eb21314c`) and `results/dom_access_evidence_samples.csv` (4,320 rows;
-sha256 `fa6731e936a7ab8885ba8d3d00e248ae9f9eacdd2575d254f1a681022ae09919`). Host load average was [9.51, 8.94, 8.98] to [10.32, 9.33, 9.12].
+(sha256 `2abe335184dcaccc71e60179e85c22019b7792684c978c81f42034a0af0b909f`) and `results/dom_access_evidence_samples.csv` (4,320 rows;
+sha256 `f45d9108b8c3ab9972b18321c07acdf6fd6c325d78c255250bd5867db853616a`). Host load average was [6.63, 6.74, 6.92] to [6.67, 6.71, 6.89].
 
-Measured outcome: **43 / 48 cells <= 0.769x** (all 12 `ptr` cells pass;
-11/12 `obj`, 11/12 `arr`, 9/12 `acc`).
-Failed cells are listed with real ratios in BENCHMARKS.md; worst is
-`gemoji_emoji/acc` (1.021x median). Root causes: `acc` uses a per-document 8 KiB lookup table and separate fast
-value record blocks versus yyjson's inline 16-byte values and small-object
-scans, with `gemoji_emoji` all-string 7-key lookups the worst case (0.918x min
-/ 1.021x median), while `npm_typescript` (33-byte long-key path) and
-`geojson_geo_countries` miss by a few percentage points; `citm/arr` and
-`github_openapi/obj` miss the traversal target by ~1.5-4 percentage points
-(container-recursion branch and 16/32-byte record traffic under shared-host
-load ~9.5-10); `ptr` wins come from the per-document pointer cache versus
-uncached yyjson pointer resolution. No universal superiority is claimed;
-failures and limits are reported as measured.
+Measured outcome: **46 / 48 cells <= 0.769x** (ptr 12/12,
+obj 11/12, arr 11/12, acc 12/12).
+Failed cells: `citm/obj` (0.776x / 0.765x); `citm/arr` (0.824x / 0.759x).
+Worst median ratio 0.765x at
+`citm/obj`; worst min
+0.824x at `citm/arr`.
+Object lookup uses a 2048-slot 2-way per-document cache with a key-address/FN
+slot hint, exact content fingerprints and SSE2 middle-byte checks for long
+keys; cache collisions/moved buffers fall back to the scan path. `ptr` wins
+come from the per-document pointer cache versus uncached yyjson pointer
+resolution. No universal superiority is claimed; failures and limits are
+reported as measured.

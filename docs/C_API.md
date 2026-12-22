@@ -227,6 +227,25 @@ value handles may carry a low-bit type tag inside the header path. The header
 inline layout reads internal fast value records and is not a stable binary
 format; use the exported ABI for long-term portability.
 
+Implementation notes for the header inline fast path (internal, not a stable
+ABI):
+- Fast value (FN) records are allocated lazily per document in a 16/32-byte
+  layout; `obj_len`/`arr_len`/`str_*`/iterators all read these records.
+- Object lookup uses a per-document 2048-slot, 2-way cache (64-byte slots,
+  128 KiB) built with the FN table. The slot hint mixes the low 32 bits of the
+  caller key address and the container FN address (computed before loading key
+  bytes); entries store the container handle plus key length, and exact key
+  fingerprints (for keys up to 16 bytes the first/last bytes are exact; for
+  longer keys the middle bytes are compared with SSE2 when available). Key
+  content is always verified before returning a cached handle, so changing a
+  key buffer in place, moving it to a new address, or a slot collision safely
+  falls back to the shared-library scan path. Long keys up to 65534 bytes are
+  cached; longer keys bypass the cache. Cache reuse depends on the caller key
+  address; this is a property of the optimization and not part of the exported
+  ABI contract.
+- `ANJSON_NO_FAST_INLINE` removes all of the above inline code and calls the
+  exported symbols only; both paths return interchangeable value handles.
+
 Pointer parity was tested against yyjson 0.13.0 with
 `tests/dom_access_yyjson_parity.py` (234 paths total: 195 corpus paths across five
 corpora + 39 handcrafted edge paths, all aligned): empty pointer = root (except `anjson_ptr_get(doc, NULL, 0)`

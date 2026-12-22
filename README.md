@@ -337,9 +337,9 @@ INSITU/pool, RSS, checksums and caveats.
 
 The C ABI DOM access/iteration/JSON Pointer benchmark (`make bench-dom-access`,
 12 manifest corpora, 48 cells: pointer get, object/array traversal, typed
-access) records **43/48 cells <=0.769x** of yyjson in the latest 3x15 run
-(host load ~9.5-10, pinned to one P-core); failed cells and real ratios are
-listed in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
+access) records **46/48 cells <=0.769x** of yyjson in the latest 3x15 run
+(host load `[6.63, 6.74, 6.92]` to `[6.67, 6.71, 6.89]`, pinned to one P-core); failed cells and real ratios are listed in
+[`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
 ## Status
 

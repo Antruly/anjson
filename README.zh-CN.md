@@ -295,8 +295,8 @@ LTO/INSITU/pool）。完整结果、方法学与限制见
 parse+free、AnLang 直连、INSITU/pool、RSS、checksum 与限制详见 VALIDATION.md。
 
 C ABI DOM 访问/迭代/JSON Pointer 基准（`make bench-dom-access`，12 个 manifest 语料、
-48 个单元：指针取值、对象/数组遍历、类型化访问）最新 3x15 运行（主机负载 ~9.5-10，
-固定单个 P-core）记录 **43/48 个单元 ≤0.769x**（相对 yyjson）；未达标单元与真实比值见
+48 个单元：指针取值、对象/数组遍历、类型化访问）最新 3x15 运行（主机负载 `[6.63, 6.74, 6.92]` 至
+`[6.67, 6.71, 6.89]`，固定单个 P-core）记录 **46/48 个单元 ≤0.769x**（相对 yyjson）；未达标单元与真实比值见
 [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md)。
 
 ## 当前状态
