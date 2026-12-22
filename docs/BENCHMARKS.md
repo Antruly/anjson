@@ -833,3 +833,24 @@ jump. The third round added raw arena node stores, speculative quote scans
 overlapped with byte validation, a cached 32-byte clean quote window shared by
 keys/strings/string arrays, string-array quote-pair bit clearing, and
 after-value comma lookahead, reaching +32.45% on the 34KB native dimension.
+
+## Real third-party corpora read/query round
+
+The real-corpora optimization round on branch `perf/real-corpora-30c` is
+recorded in [`docs/EVIDENCE.md`](EVIDENCE.md) section 10, with raw artifacts
+`results/evidence_real_opt.json` and `results/evidence_real_opt.csv` (3 passes
+x 15 rounds, `--no-memory --no-write`, 12 representative real corpora, 45 raw
+samples per configuration).  Headline C API native medians vs yyjson native
+(host load ~10.3-11.3): 8/12 corpora meet all four read/query metrics at
+<=0.769x (twitter, canada, npm_react, npm_typescript, npm_webpack,
+npm_cli_package_lock, geojson_geo_countries, gemoji_emoji).  Remaining
+above-target rows: citm query 0.780x; github_openapi query 0.990x
+(parse/pf/pqf 0.443/0.412/0.412x); natural_earth_places parse/pf/pqf
+0.910/0.910/0.894x (query 0.033x); vega_flights parse/pf/pqf
+0.939/0.939/0.894x (query 0.011x).  Changes in this round: split hashed and
+unhashed member scans in the query resolver with an inlined fast-key matcher,
+outlined container-close bookkeeping (array table candidates and object key
+hashing) from the minified fast parser, and added a SWAR short-decimal number
+fast path.  LTO parse+free reference rows above 0.769x were canada 0.779,
+npm_react 0.825, natural_earth_places 1.057 and vega_flights 1.051.  Host load
+and all raw rounds are recorded in the JSON/CSV.

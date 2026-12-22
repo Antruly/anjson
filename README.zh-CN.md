@@ -326,7 +326,11 @@ JSONTestSuite 一致性（318 文件：95 `y_`、188 `n_`、35 `i_`；
 差异为 0）、10k/100k 层数组与对象深嵌套、差分 fuzz（2000 用例，seed 20261221，另加
 200 用例 ASan 批次；崩溃/一致性/释放失败均为 0），以及含 `make bench-corpora` 的基准
 harness。已知限制与编译器原语缺口见 [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) 与
-[`docs/VALIDATION.md`](docs/VALIDATION.md)。
+[`docs/VALIDATION.md`](docs/VALIDATION.md)。最新 12 个真实语料的 read/query 证据轮
+（3 passes x 15 rounds，主机负载 ~10.3-11.3）记录在
+[`docs/EVIDENCE.md`](docs/EVIDENCE.md) 第 10 节：8/12 语料四项 C API native
+read/query 指标 ≤0.769x yyjson native；其余未达项（citm/github_openapi query、
+natural_earth_places 与 vega_flights parse）按实测记录。
 
 ## 文档
 

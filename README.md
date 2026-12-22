@@ -367,7 +367,12 @@ tests (`make capi-test`, inline and `ANJSON_NO_FAST_INLINE` ABI-only C11 builds)
 differences vs yyjson default in the recorded run), deep nesting 10k/100k
 arrays and objects, differential fuzz (2000 cases, seed 20261221, plus a
 200-case ASan batch; 0 crashes/consistency/free failures), and the benchmark
-harnesses including `make bench-corpora`.
+harnesses including `make bench-corpora`.  The latest 12-corpus real read/query
+evidence round (3 passes x 15 rounds, host load ~10.3-11.3) is recorded in
+[`docs/EVIDENCE.md`](docs/EVIDENCE.md) section 10: 8/12 corpora meet all four
+C API native read/query metrics at <=0.769x of yyjson native; the remaining
+rows (citm/github_openapi query, natural_earth_places and vega_flights parse)
+are reported as measured.
 Known limitations and missing compiler primitives are discussed in
 [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) and
 [`docs/VALIDATION.md`](docs/VALIDATION.md).

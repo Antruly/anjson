@@ -1672,7 +1672,8 @@
       (do (return (const i64 -3))) (do))
     (let off (call raw_ld_u32 (add na (const u64 8))))
     (let len (call raw_ld_u32 (add na (const u64 12))))
-    (if (ne (band off (const u32 2147483648)) (const u32 0))
+    (if (or (ne (band off (const u32 2147483648)) (const u32 0))
+            (ne (band kf (const u32 16)) (const u32 0)))
       (do
         (let dom (cast wrap i64 (call raw_ld_u64 base)))
         (let val (call node_string dom node))
@@ -1745,8 +1746,10 @@
             (ptr.store out_len (const u64 0))
             (return (const i64 -1)))
           (do))
-        (let ok2 (call raw_copy_u8 (add sbase (cast wrap u64 off))
-                       (unsafe (ptr.to_u64 out)) n))
+        (let inph (cast wrap i64 (call raw_ld_u64 (add base (const u64 8)))))
+        (let ok2 (if (gt inph (const i64 0))
+                   (bytes.copy_to_raw inph (cast wrap u64 off) out n)
+                   (const bool false)))
         (if (not ok2)
           (do
             (ptr.store out_len (const u64 0))
