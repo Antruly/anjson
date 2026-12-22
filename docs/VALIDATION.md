@@ -683,3 +683,42 @@ diffs and 89 JSON5 files 0 diffs; parity 113 cases with deep=2000/10000 and
 reuse=1000 passed under relaxed `ulimit -v`; fuzz 2000 normal + 200 ASan passed;
 pool 1000-cycle VmRSS delta 0 KB (1796 -> 1796 KB). ASan tests require relaxed
 `ulimit -v` because the shadow mapping does not fit under the 2 GiB cap.
+
+### Third follow-up round results
+
+The third follow-up round (`results/evidence_insitu_pool_opt3.json/.csv`,
+EVIDENCE §13) uses the same 12 representative corpora, manifest iteration
+counts, 3 alternating passes x 15 rounds and pinned CPU 0 protocol after
+streamlining the strict scanner, UTF-8 validation and strict in-place string
+decoder (`bf1d36a`, `44137b6`). It records **0/12 full-pass INSITU and 0/12
+full-pass pool** (partial passes 14/60 and 16/60); parse/parse+free/
+parse+query+free still exceed 0.769x on most corpora and query misses some
+object-heavy corpora in this high-load run. Raw per-round samples and all
+min/median/p10/p90 values are in the JSON/CSV; host load was
+`[10.47, 10.69, 10.27]` -> `[13.72, 11.94, 10.85]` and checksums matched
+(0 anomalies).
+
+`results/evidence_mem_opt3.txt` records the same-session probes: 5MB peak RSS
+native `12184` vs yyjson-default `12188` KB (pass), insitu `11888` vs
+`12168` KB (pass), pool `12140` vs `11848` KB (miss in the saved rerun;
+earlier probe 11836 vs 12004 KB, run variance ~0.3 MB). Isolated 34KB native
+free minimum was `44 ns` in the saved CPU2 rerun (earlier probe `37 ns`;
+range `37-61 ns` under concurrent load; pool O(1) `20-31 ns`) vs the `45.9 ns`
+target, and pool 1000-cycle VmRSS delta remained 0 KB.
+
+Correctness after the final changes (`44137b6`): `make check` passed;
+`TMPDIR=/tmp make test` under `ulimit -v 2000000` reached parity and failed at
+ASan shadow allocation, so ASan-touching gates were rerun without the virtual
+memory cap: parity passed `113 cases, deep=2000/10000, reuse=1000` (including
+ASan leak checks), `make smoke` passed all six scripts plus
+`build/anjson_smoke`, and `make capi-test builder-test read-modes-test`
+passed (`capi_smoke 92`, `capi_c_smoke 82`, `builder_smoke 789`,
+`builder_c_smoke 64`, `json_read_modes_smoke 1008`, `read_modes_c_smoke
+3379` with pool 1000-cycle VmRSS delta 0 KB). `make yyjson-compat-test`
+passed (`487` C checks, 33 exported symbols); JSONTestSuite 318 files
+(y 95/95, n 188/188, i accepted 6 / rejected 29, 318/318 native consistency,
+mode sweep 0 mismatches, 5 offset differences) and the 3,240-pair yyjson flags
+differential (0 acceptance/value diffs) passed; `fuzz_json_capi.py --cases
+2000 --no-asan` and the 200-case ASan fuzz batch passed with 0
+disagreements/consistency/free failures. ASan requires removing `ulimit -v`
+because its shadow mapping cannot fit under 2 GiB.

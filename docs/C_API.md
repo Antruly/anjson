@@ -574,14 +574,16 @@ same-source benchmark comparison.
   handle only when the root value is complete and no sticky error is set.
 - **Strict read parser.** Default `anjson_parse` (small-document single blob
   and runtime path), `anjson_parse_ex`/`anjson_parse_insitu` and pool parses
-  with no read flags use the cached-window strict parser
-  (`parse_doc_strict_v2`): keys/value strings reuse a 64-byte SIMD mask window,
-  high-byte strings are UTF-8 validated without the escape decoder, simple
-  integer/decimal tokens use a 32-byte digit mask, and DOM capacity/ownership
-  live in header scratch. Behaviour, node/layout, query results, mutation
-  semantics and 1-based error offsets are unchanged; inputs with read flags
-  still use the in-place flag parser, and inputs above 16,777,215 bytes use
-  the legacy path.
+  with no read flags use the strict parser (`parse_doc_strict_v2`): keys and
+  value strings are scanned with a 32-byte SIMD quote/backslash/control/high
+  mask, high-byte strings use unchecked-load SIMD UTF-8 validation, the
+  strict in-place decoder (`v3_decode_string`) scans 32-byte segments and
+  writes the NUL terminator at the decoded end, whitespace skipping is inline
+  SIMD, simple integer/decimal tokens use a 32-byte digit mask, and DOM
+  capacity/ownership live in header scratch. Behaviour, node/layout, query
+  results, mutation semantics (including NUL-terminated keys/strings) and
+  1-based error offsets are unchanged; inputs with read flags still use the
+  in-place flag parser, and inputs above 16,777,215 bytes use the legacy path.
 - **Exported symbols.** Only the functions listed above are exported:
 
   ```text

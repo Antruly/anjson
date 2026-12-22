@@ -356,12 +356,16 @@ arrays and objects, differential fuzz (2000 cases, seed 20261221, plus a
 yyjson flag differential (0 acceptance/value differences across bits 0..14),
 and the benchmark harnesses including `make bench-corpora`.
 The latest INSITU/pool evidence round raw data is
-`results/evidence_insitu_pool_opt2.json/.csv` (EVIDENCE §12; 3 passes x 15
+`results/evidence_insitu_pool_opt3.json/.csv` (EVIDENCE §13; 3 passes x 15
 rounds): on the 12 representative corpora 0/12 pass all five insitu and 0/12
-all five pool <=0.769x ratios (partial passes 19/60 and 23/60; `5m` stress
-passes 5/5 both modes); 34KB isolated free minimum is 48.9 ns vs the 45.9 ns
-target and 5MB default peak RSS is 12068 KB vs yyjson-default 11700 KB in
-that run (both recorded as unmet). The earlier round is kept in EVIDENCE §11.
+all five pool <=0.769x ratios (partial passes 14/60 and 16/60); parse and
+pipeline ratios remain unmet. In the saved same-session probes 5MB peak RSS is
+native 12184 KB <= yyjson-default 12188 KB and insitu 11888 <= yyjson-insitu
+12168 KB, while pool 12140 vs yyjson-pool 11848 KB misses in that rerun
+(earlier probe 11836 vs 12004 KB; variance noted). Isolated 34KB native free
+minimum was 44 ns in the saved CPU2 rerun (37 ns in an earlier probe; range
+37-61 ns under load) vs the 45.9 ns target; pool free is O(1) ~20-31 ns.
+EVIDENCE §12 keeps the previous cached-window round.
 Known limitations and missing compiler primitives are discussed in
 [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) and
 [`docs/VALIDATION.md`](docs/VALIDATION.md).

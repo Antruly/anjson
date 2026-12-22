@@ -794,3 +794,116 @@ range). In the 3x15 harness, 34k free medians are 64.4 ns native / 70.2 ns insit
   318/318 native consistency, mode sweep 0 mismatches; parity 113 cases,
   deep=2000/10000, reuse=1000 ASan passed under relaxed `ulimit -v`; pool
   1000-cycle VmRSS delta 0 KB (1796 -> 1796 KB).
+
+## 13. Third follow-up round: streamlined scanner, UTF-8 and strict string decode
+
+Protocol unchanged from §12: `tests/bench/bench_evidence.py --no-write
+--no-memory --passes 3 --rounds 15` over the 12 representative manifest
+corpora (manifest per-corpus iteration counts, same settings for both
+libraries), pinned to CPU 0 under `ulimit -v 2000000`. Host load at start/end:
+`[10.47, 10.69, 10.27]` -> `[13.72, 11.94, 10.85]` (other benchmark sessions
+ran concurrently); anomalies 0 (root and query checksums matched across all
+configurations/rounds for every corpus). Recorded git HEAD
+`44137b65f00fd38f6d2e3e3099ae903b37ac6fd2`; raw samples:
+`results/evidence_insitu_pool_opt3.json` (SHA-256
+`9f494994dd754f18c71e3991758b3003f6e476d4a123fca549824519e8cfc63c`) and
+`results/evidence_insitu_pool_opt3.csv` (9,180 rows, SHA-256
+`7c1f13e850cd9ff8af49b98f48c4f1de92d707db39ec7dc0dfe1b4d20ab000b4`).
+Native library SHA-256 `8cc2ecc0325046d65a89e0801a044a82d7a246a7eae393a1050253a7a8882a73`,
+baseline `7c76bcbcddfd5fec38ede79cf69316ac3a45ebf11bc1a8c77df64d00b91314bc`,
+`yyjson.c` `21d00e51fa0bed0b00d39961452d848339cd04a08e11bb77733362855942bcfa`.
+
+Code changes (`bf1d36a`, `44137b6`): keys and values use a 32-byte per-string
+SIMD quote/backslash/control/high mask (`v2_scan_simple`) with the closing
+quote NUL-terminated in place; the key-colon fast path skips bounds/whitespace
+rechecks for compact input; whitespace skipping is inline SIMD; high-byte
+strings use a SIMD UTF-8 validator with unchecked loads when the 32-byte vector
+fits inside the document; strict escaped strings use a 32-byte segment scanner
+and in-place decoder with 4/8-byte copies and NUL termination; negative integer
+node stores branch instead of if-converting; raw-document free calls
+`vec.free_u32` directly and avoids the legacy-handle path. No API, node
+layout, or 1-based error-offset semantics changed; flags still use the
+in-place flag parser.
+
+### 13.1 Ratio table (median, anjson / yyjson, same run; <=0.769 target)
+
+Columns as in §12: ins = `anjson-capi-insitu / yyjson-insitu`; pool =
+`anjson-capi-pool / yyjson-pool`; default = `anjson-capi-native / yyjson-native`.
+`parse` uses the parse-only medians; `parse+free` and `parse+query+free`
+include the per-iteration INSITU copy.
+
+| corpus | class | ins parse | ins free | ins p+f | ins query | ins p+q+f | pool parse | pool free | pool p+f | pool query | pool p+q+f | default parse | default p+f | ins | pool |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `twitter` | standard | 1.80 | 1.72 | 1.75 | 1.04 | 1.81 | 1.76 | 0.94 | 1.76 | 1.18 | 1.90 | 0.79 | 0.74 | 0/5 | 0/5 |
+| `citm` | standard | 1.39 | 1.17 | 1.34 | 1.65 | 1.59 | 1.04 | 0.53 | 1.04 | 1.81 | 1.58 | 0.62 | 0.58 | 0/5 | 1/5 |
+| `canada` | standard | 0.81 | 0.95 | 0.82 | 0.33 | 0.86 | 0.86 | 0.47 | 0.86 | 0.30 | 0.82 | 0.89 | 0.89 | 1/5 | 2/5 |
+| `github_openapi` | representative | 1.04 | 1.04 | 1.03 | 1.09 | 1.12 | 1.01 | 0.27 | 1.01 | 1.10 | 1.23 | 0.53 | 0.49 | 0/5 | 1/5 |
+| `npm_react` | representative | 0.93 | 0.85 | 0.94 | 1.46 | 0.99 | 0.94 | 0.25 | 0.94 | 1.54 | 1.01 | 0.93 | 0.93 | 0/5 | 1/5 |
+| `npm_typescript` | representative | 0.69 | 0.00 | 0.66 | 1.23 | 0.60 | 1.10 | 0.29 | 1.10 | 1.20 | 1.02 | 0.62 | 0.58 | 4/5 | 1/5 |
+| `npm_webpack` | representative | 0.87 | 0.62 | 0.88 | 0.95 | 0.92 | 0.84 | 0.27 | 0.84 | 0.94 | 0.91 | 0.92 | 0.92 | 1/5 | 1/5 |
+| `npm_cli_package_lock` | representative | 1.47 | 1.67 | 1.46 | 0.64 | 1.33 | 1.43 | 0.64 | 1.43 | 0.74 | 1.34 | 0.81 | 0.77 | 1/5 | 2/5 |
+| `geojson_geo_countries` | representative | 0.71 | 0.00 | 0.68 | 0.22 | 0.84 | 1.13 | 0.28 | 1.13 | 0.20 | 1.10 | 0.71 | 0.67 | 4/5 | 2/5 |
+| `natural_earth_places` | representative | 1.08 | 1.22 | 1.02 | 0.03 | 1.16 | 1.05 | 0.30 | 1.05 | 0.16 | 1.06 | 1.11 | 1.11 | 1/5 | 2/5 |
+| `vega_flights` | representative | 1.68 | 1.91 | 1.67 | 0.28 | 1.59 | 1.64 | 0.69 | 1.64 | 0.44 | 1.59 | 1.74 | 1.74 | 1/5 | 2/5 |
+| `gemoji_emoji` | representative | 1.14 | 2.09 | 1.14 | 0.04 | 1.30 | 1.18 | 0.91 | 1.18 | 0.37 | 1.35 | 0.74 | 0.72 | 1/5 | 1/5 |
+
+**Target status: not met.** On the 12 representative corpora, **0/12** pass
+all five INSITU metrics and **0/12** pass all five pool metrics; partial
+metric passes are **14/60 INSITU** and **16/60 pool** (query and several
+free/full-pipeline cells pass; parse, parse+free and parse+query+free remain
+above 0.769x on most corpora, and query also misses on `citm`, `github_openapi`,
+`npm_react`, `npm_typescript`, `npm_webpack`, `twitter` and `npm_cli` in this
+run). Host load was high and varied during the run; absolute medians and raw
+rounds are in the JSON/CSV, and no input, iteration count, workload or ratio
+formula was changed. Callgrind instruction counts after the change remain
+above the yyjson INSITU/pool parser on string/whitespace-heavy corpora
+(e.g. parser function 30.2M Ir natural, 3.06M twitter, 8.55M citm) and the
+AnLang strict loop still pays DOM/node-store and branch/register-pressure
+costs that the C parser hides; the target remains unmet.
+
+### 13.2 34KB free and 5MB peak RSS (same protocol)
+
+Saved in `results/evidence_mem_opt3.txt` (same drivers, `/usr/bin/time -v`,
+`build/5m.json`, pool = measured minimum + 4096 B; host load ~10.8-11.2):
+
+| config | 5MB peak RSS KB | 34KB isolated free min ns (CPU2) |
+| --- | ---: | ---: |
+| `anjson-capi-native` | 12184 | 44-47 (earlier CPU2 run 37-38) |
+| `anjson-capi-insitu` | 11888 | 48-52 (earlier 38-40) |
+| `anjson-capi-pool` | 12140 | 30-31 (earlier 20-21) |
+| `yyjson-default` | 12188 | - |
+| `yyjson-insitu` | 12168 | - |
+| `yyjson-pool` | 11848 | - |
+
+The 34KB isolated native free minimum was `44 ns` in the saved rerun
+(`37 ns` in an earlier CPU2 probe under load; range varies with concurrent
+host load), below the `<=45.9 ns` target in the low samples; pool free remains
+an O(1) reset (~30 ns). 5MB peak RSS: native `12184` <= `yyjson-default`
+`12188` KB and insitu `11888` <= `yyjson-insitu` `12168` KB, but pool `12140`
+is **not** <= `yyjson-pool` `11848` KB in the saved rerun (+292 KB; an
+earlier same-session probe measured anjson pool 11836 vs yyjson-pool 12004 KB,
+showing run variance). Pool 1000-cycle VmRSS delta is 0 KB (read-modes C
+smoke).
+
+### 13.3 Validation summary for this round
+
+- `make check` passed (all source/bench checks); `TMPDIR=/tmp make test`
+  under `ulimit -v 2000000` reached parity and failed only when ASan tried to
+  reserve shadow memory (`ReserveShadowMemoryRange failed ... ulimit -v`),
+  as expected under the 2 GiB cap. Re-run without the virtual-memory cap:
+  parity passed (`113 cases, deep=2000/10000, reuse=1000`, including ASan
+  leak checks); the 300 s command timeout then expired during the smoke
+  phase. `TMPDIR=/tmp make smoke` without the cap passed all six smoke
+  scripts plus `build/anjson_smoke`.
+- `make capi-test builder-test read-modes-test` passed:
+  `capi_smoke 92`, `capi_c_smoke 82`, `builder_smoke 789`,
+  `builder_c_smoke 64`, `json_read_modes_smoke 1008` (insitu 115, pool 146,
+  flags 281, deep 289; JSONTestSuite mode sweep 0 mismatches, 5 offset
+  differences; flags vs yyjson 3,240 pairs 0 acceptance/value diffs),
+  `read_modes_c_smoke 3379` (pool 1000-cycle VmRSS delta 0), and
+  `make yyjson-compat-test` (`487` C checks, 33 exported symbols).
+- `json_testsuite_smoke.py`: 318 files y 95/95, n 188/188, i accepted 6 /
+  rejected 29, 318/318 native consistency; `fuzz_json_capi.py --cases 2000
+  --no-asan` 0 disagreements/consistency/free failures; 200-case ASan fuzz
+  batch (run without `ulimit -v`) passed 0 failures. ASan requires removing
+  the virtual-memory cap because its shadow mapping cannot fit under 2 GiB.

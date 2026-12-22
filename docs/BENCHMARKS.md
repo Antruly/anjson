@@ -264,6 +264,50 @@ insitu 12140 vs 11860 KB, pool 12164 vs 12080 KB
 (recorded as unmet). Validation: all smoke/capi/builder/read-modes/compat/
 testsuite/parity/fuzz gates passed (counts in EVIDENCE §12.3).
 
+## Third INSITU / pool follow-up round (3 passes x 15 rounds)
+
+Same manifest, 12 representative corpora, per-corpus iteration counts,
+alternating 3 passes x 15 rounds, CPU 0 pin and `ulimit -v 2000000` protocol;
+raw JSON/CSV are `results/evidence_insitu_pool_opt3.json/.csv` (SHA-256 in
+EVIDENCE §13). Host load was `[10.47, 10.69, 10.27]` -> `[13.72, 11.94,
+10.85]` with concurrent benchmark sessions; root/query checksums matched
+(anomalies 0). Code `bf1d36a`/`44137b6` streamlines the strict parser:
+32-byte per-string SIMD quote/backslash/control/high scanning with NUL
+termination, inline SIMD whitespace, fast key-colon bounds, unchecked-load
+SIMD UTF-8 validation, 32-byte-segment strict in-place string decode with
+4/8-byte copies, branched negative integer stores, and direct
+`vec.free_u32` raw-document release.
+
+Median ratios (anjson / yyjson; <=0.769 target):
+
+| corpus | class | ins parse | ins free | ins p+f | ins query | ins p+q+f | pool parse | pool free | pool p+f | pool query | pool p+q+f | default parse | default p+f | ins | pool |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `twitter` | standard | 1.80 | 1.72 | 1.75 | 1.04 | 1.81 | 1.76 | 0.94 | 1.76 | 1.18 | 1.90 | 0.79 | 0.74 | 0/5 | 0/5 |
+| `citm` | standard | 1.39 | 1.17 | 1.34 | 1.65 | 1.59 | 1.04 | 0.53 | 1.04 | 1.81 | 1.58 | 0.62 | 0.58 | 0/5 | 1/5 |
+| `canada` | standard | 0.81 | 0.95 | 0.82 | 0.33 | 0.86 | 0.86 | 0.47 | 0.86 | 0.30 | 0.82 | 0.89 | 0.89 | 1/5 | 2/5 |
+| `github_openapi` | representative | 1.04 | 1.04 | 1.03 | 1.09 | 1.12 | 1.01 | 0.27 | 1.01 | 1.10 | 1.23 | 0.53 | 0.49 | 0/5 | 1/5 |
+| `npm_react` | representative | 0.93 | 0.85 | 0.94 | 1.46 | 0.99 | 0.94 | 0.25 | 0.94 | 1.54 | 1.01 | 0.93 | 0.93 | 0/5 | 1/5 |
+| `npm_typescript` | representative | 0.69 | 0.00 | 0.66 | 1.23 | 0.60 | 1.10 | 0.29 | 1.10 | 1.20 | 1.02 | 0.62 | 0.58 | 4/5 | 1/5 |
+| `npm_webpack` | representative | 0.87 | 0.62 | 0.88 | 0.95 | 0.92 | 0.84 | 0.27 | 0.84 | 0.94 | 0.91 | 0.92 | 0.92 | 1/5 | 1/5 |
+| `npm_cli_package_lock` | representative | 1.47 | 1.67 | 1.46 | 0.64 | 1.33 | 1.43 | 0.64 | 1.43 | 0.74 | 1.34 | 0.81 | 0.77 | 1/5 | 2/5 |
+| `geojson_geo_countries` | representative | 0.71 | 0.00 | 0.68 | 0.22 | 0.84 | 1.13 | 0.28 | 1.13 | 0.20 | 1.10 | 0.71 | 0.67 | 4/5 | 2/5 |
+| `natural_earth_places` | representative | 1.08 | 1.22 | 1.02 | 0.03 | 1.16 | 1.05 | 0.30 | 1.05 | 0.16 | 1.06 | 1.11 | 1.11 | 1/5 | 2/5 |
+| `vega_flights` | representative | 1.68 | 1.91 | 1.67 | 0.28 | 1.59 | 1.64 | 0.69 | 1.64 | 0.44 | 1.59 | 1.74 | 1.74 | 1/5 | 2/5 |
+| `gemoji_emoji` | representative | 1.14 | 2.09 | 1.14 | 0.04 | 1.30 | 1.18 | 0.91 | 1.18 | 0.37 | 1.35 | 0.74 | 0.72 | 1/5 | 1/5 |
+
+**Status: still not met (0/12 full-pass INSITU and 0/12 full-pass pool;
+partial passes 14/60 INSITU and 16/60 pool).** Parse, parse+free and
+parse+query+free remain above target on most corpora; query also misses on
+several object-heavy corpora in this noisy run. 34KB isolated free saved rerun
+minimum is 44 ns native (CPU2, load ~11; earlier CPU2 probe 37 ns; range
+37-61 ns under host load) vs 45.9 ns, and O(1) pool free ~30 ns. 5MB peak RSS
+saved rerun (`results/evidence_mem_opt3.txt`): native 12184 <= yyjson-default
+12188 KB, insitu 11888 <= yyjson-insitu 12168 KB, but pool 12140 vs
+yyjson-pool 11848 KB (miss in that rerun; earlier probe 11836 vs 12004 KB).
+Validation counts are in EVIDENCE §13.3: check/parity/smoke (parity ASan and
+smoke required removing the `-v` cap; full `make test` under the cap failed
+only at ASan shadow allocation) and C/compat/testsuite/fuzz gates pass.
+
 ## Standard corpora and fairness
 
 The 34KB/5MB tables in this file measure generated fixtures with the original

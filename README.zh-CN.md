@@ -314,11 +314,14 @@ JSONTestSuite 一致性（318 文件：95 `y_`、188 `n_`、35 `i_`；
 （bits 0..14 接受/值差异 0），以及含 `make bench-corpora` 的基准
 harness；基线证据在 `results/evidence_insitu_pool.json/.csv` 与
 [`docs/EVIDENCE.md`](docs/EVIDENCE.md) §10，最新一轮在
-`results/evidence_insitu_pool_opt2.json/.csv` 与 §12（3 passes × 15 rounds；
-上一轮在 §11）。12 个代表语料中 insitu 与 pool 均 0/12 全部指标达到
-≤0.769x（部分指标通过 19/60 与 23/60；5m 压力语料两种模式均 5/5）；
-34KB 独立 free 最小值 48.9 ns（目标 45.9 ns），5MB 默认峰值 RSS 12068 KB vs
-yyjson-default 11700 KB（均如实未达）。已知限制与编译器原语缺口见
+`results/evidence_insitu_pool_opt3.json/.csv` 与 §13（3 passes × 15 rounds；
+§12 为上一轮）。12 个代表语料中 insitu 与 pool 均 0/12 全部指标达到
+≤0.769x（部分指标通过 14/60 与 16/60）；parse 与全流程指标仍未达。同口径
+探针中 5MB 峰值 RSS：native 12184 KB <= yyjson-default 12188 KB、insitu
+11888 <= yyjson-insitu 12168 KB；pool 12140 vs yyjson-pool 11848 KB 本轮
+未达（较早探针 11836 vs 12004 KB，存在波动）。34KB 独立 native free 本轮
+保存重跑最小值 44 ns（较早探针 37 ns，负载下 37-61 ns；目标 45.9 ns），
+pool free 为 O(1) 20-31 ns。已知限制与编译器原语缺口见
 [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) 与
 [`docs/VALIDATION.md`](docs/VALIDATION.md)。
 

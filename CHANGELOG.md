@@ -36,6 +36,17 @@ Entries are generated from conventional commit subjects.
 
 ### Changed
 
+- Streamline the strict default/INSITU/pool parser (`parse_doc_strict_v2`):
+  32-byte per-string SIMD quote/backslash/control/high scanning with in-place
+  NUL termination, inline SIMD whitespace skipping, compact key-colon fast
+  path, unchecked-load SIMD UTF-8 validation, a 32-byte-segment strict
+  in-place string decoder with 4/8-byte copies, branched negative-integer node
+  stores, and direct `vec.free_u32` raw-document release. Record the 3x15
+  evidence round in `results/evidence_insitu_pool_opt3.json/.csv`,
+  `results/evidence_mem_opt3.txt`, `docs/EVIDENCE.md` §13 and
+  `docs/BENCHMARKS.md` (0/12 full-pass insitu/pool; partial 14/60 and 16/60;
+  34KB isolated free 44 ns in the saved rerun / 37 ns earlier probe; 5MB RSS
+  native/insitu below yyjson in the saved probe, pool above in that rerun).
 - Document INSITU mutation/borrow lifetime, pool arena semantics/lifetime,
   read flags, raw path lookup, error offsets and unsupported flags in
   `include/anjson.h`, `docs/C_API.md`, `docs/VALIDATION.md` and READMEs.
